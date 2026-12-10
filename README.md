@@ -15,6 +15,32 @@ Place files (`*.rbxl`, `*.rbxlx`) are not in git. Back up the island by
 publishing it to Roblox (File > Publish to Roblox) or saving the place file
 somewhere safe.
 
+## Building the island
+
+The island map is made by a one-shot tool, `tools/IslandGenerator.luau`. It never runs
+during the game. Rojo puts it in **ServerStorage > Tools**, and you run it yourself:
+
+1. Connect Rojo (see above) so the tool appears in ServerStorage > Tools.
+2. In Studio, open **View > Command Bar**.
+3. Paste this line into the Command Bar and press Enter:
+
+   ```lua
+   require(game.ServerStorage.Tools.IslandGenerator:Clone())()
+   ```
+
+4. Wait a few seconds. The Output window (View > Output) says
+   `[IslandGenerator] Done ...` and the camera jumps to the beach.
+5. Press **Play** to try it, then **File > Save** (or Publish) to keep the island.
+
+It builds Workspace > Island (low-poly ground, paths, lake, sea, mountains, trees,
+the wreck and 3 build sites), the `CrewStart` part, and the lighting and mist.
+Running it again replaces what it made before, so you can change a number at the top
+of the file (for example `Seed`, `TreeCount` or the build site positions) and run it again.
+
+Your old map pieces (Baseplate, old wreck pieces, build sites, CrewStart, SpawnLocation,
+Sky) are not deleted. They are moved to **ServerStorage > OldMap**, so you can drag
+anything back.
+
 ## Code layout
 
 ```
@@ -32,6 +58,8 @@ src/
     SaveId            stable ids for pieces and sites (used by saving)
   client/             -> StarterPlayer.StarterPlayerScripts.Client
     init.client.luau  UI: what you're carrying, drop button, messages
+tools/                -> ServerStorage.Tools (never runs in the game)
+  IslandGenerator     builds the island map, run it from the Command Bar
 ```
 
 All numbers live in `Config.luau`. The server decides everything; the client only

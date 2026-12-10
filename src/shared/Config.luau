@@ -53,7 +53,7 @@ Config.Build = {
 Config.Crew = {
 	-- Placeholder sailors, only spawned when Workspace/Crew has no models.
 	-- Add a name for every extra house you add.
-	PlaceholderNames = { "Barnaby", "Mira" },
+	PlaceholderNames = { "Barnaby", "Mira", "Tobias" },
 	WalkSpeed = 10,
 	StandInFrontOfHouse = 4, -- studs in front of the house where a crew member stops
 }
