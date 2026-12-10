@@ -1,8 +1,10 @@
-# Project place file
-/shipwreck-island.rbxlx
+# Place files (the island and models live in Studio / on Roblox, not in git)
+*.rbxl
+*.rbxlx
 
 # Roblox Studio lock files
-/*.rbxlx.lock
-/*.rbxl.lock
+*.rbxl.lock
+*.rbxlx.lock
 
+# Rojo
 sourcemap.json
