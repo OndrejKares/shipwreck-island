@@ -1,7 +1,6 @@
 extends RefCounted
 ## All the numbers and names the game uses live here, so balancing the game
 ## never means hunting through the other scripts.
-## (Same values as src/shared/Config.luau in the Roblox version.)
 ##
 ## Distances are in "studs" like in Roblox: the player is about 5 units tall.
 
