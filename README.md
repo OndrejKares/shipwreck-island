@@ -1,67 +1,85 @@
-# Shipwreck Island
+# Shipwreck Island (Godot version)
 
-A calm solo building game: take apart your shipwreck and use the pieces to build
-homes for the crew. Scripts live here and sync into Roblox Studio with
-[Rojo](https://rojo.space). The island, models and lighting live in Studio.
+A calm building game for Windows, made with Godot 4: no internet, no accounts,
+no chat. Take the shipwreck apart, carry the wood and cloth to the build sites,
+and build houses for the crew.
 
-## Working on it
+(It started as a Roblox game; that version is still in the git history before
+the "Remove the Roblox version" commit.)
 
-1. Open the place in Roblox Studio (the published game, or your local `.rbxl`).
-2. In a terminal in this folder, run `rojo serve`.
-3. In Studio, open the Rojo plugin and click **Connect**. Scripts from `src/` now
-   appear in the game and update every time you save a file.
+## Play it from Godot (first time)
 
-Place files (`*.rbxl`, `*.rbxlx`) are not in git. Back up the island by
-publishing it to Roblox (File > Publish to Roblox) or saving the place file
-somewhere safe.
+1. Download **Godot 4** from https://godotengine.org/download/windows/
+   Pick the normal **Godot Engine** download, not the ".NET" one.
+2. Unzip it somewhere, for example `C:\Godot\`. There is nothing to install:
+   double-click `Godot_v4.x-stable_win64.exe` to start it.
+3. In the Project Manager, click **Import**, browse to this repository's
+   folder, pick `project.godot`, and click **Import** (or **Import & Edit**).
+4. The first time, Godot spends a few seconds importing. That's normal.
+5. Press **F5** (or the ▶ Play button at the top right). The island is built
+   when the game starts, so the editor view is empty until you press Play.
+
+## Controls
+
+| What | Keyboard and mouse | Game controller |
+| --- | --- | --- |
+| Walk | WASD or arrow keys | Left stick |
+| Jump | Space | A |
+| Use (pick up, add to a house) | E | X |
+| Take apart a wreck piece | Hold E | Hold X |
+| Drop what you carry | G, or the Drop button | B |
+| Turn the camera | Drag with the mouse | Right stick |
+| Zoom | Mouse wheel | |
+| Menu (new island, quit) | Esc | Start |
+| Full screen | F11 | |
+| Hide the help box | F1 | |
+
+## Make a Windows .exe with a desktop shortcut
+
+1. In Godot: **Editor > Manage Export Templates... > Download and Install**.
+   (Once per Godot version. It's a big download.)
+2. **Project > Export...** The "Windows Desktop" preset is already there.
+3. Click **Export Project...**, pick a folder (for example make
+   `Documents\Shipwreck Island`), keep the name `ShipwreckIsland.exe`,
+   untick **Export With Debug**, and click **Save**.
+4. In that folder, right-click `ShipwreckIsland.exe` > **Show more options** >
+   **Send to > Desktop (create shortcut)**.
+5. Windows may say "Windows protected your PC" the first time, because the game
+   isn't signed. Click **More info > Run anyway**.
+
+The .exe is the whole game; you can copy it to another PC on a USB stick.
+
+## Saving
+
+The island saves by itself every minute, when a house is finished, and when the
+game closes. The save is `%APPDATA%\ShipwreckIsland\save.json` (paste that in the
+File Explorer address bar to find it). To start over, use **Esc > Start a new
+island**, or delete that file.
 
 ## Code layout
 
 ```
-src/
-  shared/             -> ReplicatedStorage.Shared (server + client)
-    Config.luau       materials, recipes, hold times, crew names
-    Remotes.luau      RemoteEvents in one place
-  server/             -> ServerScriptService.Server
-    init.server.luau  main script: loads the save, starts the services
-    DismantleService  tagged wreck pieces -> item drops
-    CarryService      pick up, hold, drop items
-    BuildService      build sites, recipes, finished buildings
-    CrewService       crew NPCs walking to their new house
-    SaveService       DataStore save and load
-    SaveId            stable ids for pieces and sites (used by saving)
-  client/             -> StarterPlayer.StarterPlayerScripts.Client
-    init.client.luau  UI: what you're carrying, drop button, messages
+project.godot        Godot project settings
+main.tscn            the only scene; everything is built by scripts
+export_presets.cfg   the Windows export settings
+scripts/
+  config.gd          all the numbers: materials, recipes, hold times, crew names
+  main.gd            the game: wreck, carrying, building, crew, saving
+  island_builder.gd  builds the island from a seed
+  mesh_kit.gd        helpers to make low-poly parts and triangle meshes
+  player.gd          walking, jumping, camera, carrying
+  character.gd       the blocky person used for the player and the crew
+  sailor.gd          a crew member who walks to their new house
+  build_site.gd      a build site and the house it turns into
+  item.gd            a loose plank or cloth bundle
+  hud.gd             on-screen text, Drop button, Esc menu
+  save_game.gd       save and load the JSON file
 ```
 
-All numbers live in `Config.luau`. The server decides everything; the client only
-shows UI and sends requests.
+To change the game, open a `.gd` file in VS Code or in Godot's Script tab, save,
+and press F5 again. Balance lives in `scripts/config.gd`; the island's layout
+(paths, build sites, wreck position, seed) is at the top of
+`scripts/island_builder.gd`.
 
-## What to set up in Studio
-
-Everything works with plain placeholder parts. Real models are optional and can
-come later.
-
-| What | Where | How |
-| --- | --- | --- |
-| Wreck pieces | Anywhere in Workspace | A Part (or Model) with the tag `Dismantle`, and attributes `Material` = `Wood` or `Cloth` (string) and `Amount` = e.g. `3` (number). Optional: `HoldTime` (number, seconds). Keep pieces **Anchored**. |
-| Build sites | Workspace | A flat, anchored Part with the tag `BuildSite` and attribute `Recipe` = `SmallHouse` (string). Its **Front** face is where the door goes. Make it see-through (e.g. Transparency 0.6) as a ghost outline. |
-| Crew start | Workspace | A part named `CrewStart` near the wreck. Placeholder sailors appear next to it. |
-| Crew (optional) | Workspace > folder `Crew` | Rigs from Avatar > Rig Builder, each named after a sailor. If the folder is empty, placeholder sailors from `Config.Crew.PlaceholderNames` are used. |
-| House model (optional) | ServerStorage > folder `Buildings` | A Model named `SmallHouse`, pivot at the bottom center of the floor, door on the Front side. Without it, a simple block house is built. |
-| Item models (optional) | ServerStorage > folder `Items` | A single Part or MeshPart named `Wood`, and one named `Cloth`. Without them, small colored blocks are used. |
-
-Game settings:
-
-- **Game Settings > Places:** set Max Players to 1 (solo game).
-- **Game Settings > Security:** turn on "Enable Studio Access to API Services" so saving works
-  while testing in Studio (the game must be published first). Without it the game still runs
-  and only warns that it can't save.
-
-Tags: select a part, then use the **Tags** section at the bottom of the Properties
-window (or Model tab > Tag Editor). Attributes: Properties window > **Attributes** > `+`.
-
-## Testing saves from scratch
-
-Change `Config.Save.DataStoreName` (for example to `ShipwreckIsland_test2`) to start
-with a fresh island.
+When Godot opens the project it may add small `.uid` files next to the scripts.
+That's normal; commit them.

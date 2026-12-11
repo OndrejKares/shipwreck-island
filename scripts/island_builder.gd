@@ -3,8 +3,7 @@ extends RefCounted
 ## lake, sea, paths, trees, rocks, an old hut, the campfire, the shipwreck
 ## and the build sites, plus the sun, sky and soft pastel mist.
 ##
-## It's the Godot version of tools/IslandGenerator.luau. The island is made
-## from SEED, so it looks the same every time. Change SEED for a different island
+## The island is made from SEED, so it looks the same every time. Change SEED for a different island
 ## (old saves still work: wreck pieces and build sites are found by name).
 
 const Kit = preload("res://scripts/mesh_kit.gd")

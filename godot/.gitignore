@@ -1,5 +1,0 @@
-# Godot's own cache (it rebuilds this when you open the project)
-.godot/
-# Exported game
-build/
-*.tmp

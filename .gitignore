@@ -1,10 +1,5 @@
-# Place files (the island and models live in Studio / on Roblox, not in git)
-*.rbxl
-*.rbxlx
-
-# Roblox Studio lock files
-*.rbxl.lock
-*.rbxlx.lock
-
-# Rojo
-sourcemap.json
+# Godot's own cache (it rebuilds this when you open the project)
+.godot/
+# Exported game
+build/
+*.tmp
