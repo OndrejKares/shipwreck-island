@@ -65,13 +65,24 @@ func _ready() -> void:
 		crew.append(sailor)
 
 	# Build sites
+	# Saves from before the houses were built in steps (version 1) only had one
+	# kind of house; what was brought to an unfinished site is put back next to it.
+	var old_save := not data.is_empty() and int(data.get("version", 1)) < 2
+	var refunds := []
 	var saved_sites: Dictionary = data.get("sites", {})
 	for i in island.site_transforms.size():
 		var id := "Site%d" % (i + 1)
 		var saved: Dictionary = saved_sites.get(id, {})
+		var delivered: Dictionary = saved.get("delivered", {})
+		if old_save and not saved.get("built", false):
+			for material in delivered:
+				for n in int(delivered[material]):
+					refunds.append([material, island.site_transforms[i]])
+			delivered = {}
 		var site := BuildSite.new()
 		add_child(site)
-		site.setup(id, island.site_transforms[i], IslandBuilder.BUILD_SITE_SIZE, "SmallHouse", saved.get("delivered", {}))
+		var house: String = Config.SITE_HOUSES[i % Config.SITE_HOUSES.size()]
+		site.setup(id, island.site_transforms[i], IslandBuilder.BUILD_SITE_SIZE, house, delivered)
 		sites[id] = site
 		if saved.get("built", false) or site.is_complete():
 			_complete_site(site, true)
@@ -79,6 +90,10 @@ func _ready() -> void:
 	# Items lying around (a little higher than saved, so they never start inside the ground)
 	for entry in data.get("items", []):
 		_spawn_item(entry.material, Vector3(entry.x, entry.y + 1.0, entry.z))
+	for refund in refunds:
+		var xform: Transform3D = refund[1]
+		var spot := xform * Vector3(randf_range(-5, 5), 2.0 + randf() * 2.0, -IslandBuilder.BUILD_SITE_SIZE.z / 2.0 - 3.0)
+		_spawn_item(refund[0], spot)
 
 	player = Player.new()
 	player.name = "Player"
@@ -89,6 +104,8 @@ func _ready() -> void:
 	_update_houses()
 	if data.is_empty():
 		hud.notify("Take the shipwreck apart and build houses for the crew!", 7.0)
+	elif old_save:
+		hud.notify("New: every house is different now, and the wreck has rope and glass!", 7.0)
 	else:
 		hud.notify("Welcome back to Shipwreck Island!")
 
@@ -182,7 +199,7 @@ func _process(delta: float) -> void:
 			if carrying != "" and site.still_needs(carrying) > 0:
 				hud.show_prompt("E   Add %s to the %s" % [carrying, site.recipe.display_name.to_lower()], -1.0)
 			else:
-				hud.show_prompt("E   %s" % site.recipe.display_name, -1.0)
+				hud.show_prompt("%s needs:  %s" % [site.recipe.display_name, _needs_text(site)], -1.0)
 			if Input.is_action_just_pressed("interact"):
 				_deliver(site)
 
@@ -283,18 +300,29 @@ func _deliver(site: BuildSite) -> void:
 		hud.notify("Bring materials from the wreck to build this.")
 		return
 	if not site.needs_material(material):
-		hud.notify("This building doesn't need %s." % material)
+		hud.notify("The %s doesn't use %s. It needs %s." % [site.recipe.display_name.to_lower(), material, _needs_text(site)])
 		return
 	if site.still_needs(material) <= 0:
-		hud.notify("There is enough %s here already." % material)
+		hud.notify("Not yet! First the %s needs %s." % [site.recipe.display_name.to_lower(), _needs_text(site)])
 		return
 
+	var stage_before := site.current_stage()
 	player.take_carried()
 	hud.set_carrying("")
 	site.add_material(material)
 	if site.is_complete():
 		_complete_site(site, false)
 		_save()
+	elif site.current_stage() != stage_before:
+		hud.notify("Well done! Next: %s" % site.current_stage_name().to_lower(), 4.0)
+
+
+## "3 Wood, 2 Glass": what a site's current step still wants.
+func _needs_text(site: BuildSite) -> String:
+	var parts := PackedStringArray()
+	for material in site.wanted_now():
+		parts.append("%d %s" % [site.still_needs(material), material])
+	return ", ".join(parts)
 
 
 func _complete_site(site: BuildSite, from_save: bool) -> void:

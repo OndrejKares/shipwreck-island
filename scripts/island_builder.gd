@@ -66,6 +66,13 @@ static var COLORS := {
 	"Stone": Color8(120, 124, 118),
 	"Fire": Color8(255, 150, 60),
 	"Ghost": Color8(255, 244, 214),
+	"Rope": Color8(222, 178, 84),
+	"RopeDark": Color8(184, 140, 62),
+	"Glass": Color8(140, 210, 240),
+	"Bottle": Color8(120, 196, 170),
+	"Metal": Color8(92, 100, 108),
+	"Gold": Color8(240, 196, 80),
+	"Flag": Color8(212, 95, 74),
 }
 
 var rng := RandomNumberGenerator.new()
@@ -579,7 +586,9 @@ func _build_sites(zones: Array) -> void:
 		site_transforms.append(Kit.look_at(position, Vector3(PLAZA.x, position.y, PLAZA.z)))
 
 
-# The wreck: pieces you can take apart (Wood 47, Cloth 9 in total) -------------
+# The wreck: pieces you can take apart -------------------------------------------
+# In total: Wood 54, Cloth 10, Rope 7, Glass 7 (the three houses need
+# Wood 27, Cloth 7, Rope 4, Glass 5, so there is some to spare).
 
 func _build_wreck(parent: Node3D, zone: Dictionary) -> void:
 	var folder := Node3D.new()
@@ -681,6 +690,8 @@ func _build_wreck(parent: Node3D, zone: Dictionary) -> void:
 		var o: Vector3 = board_spots[i]
 		set_main.call(name, part.call(board, Vector3(1.4, 0.5, 8), base * Kit.at(o.x, o.y, o.z) * Kit.angles(0, (i + 1) * 1.1, 0), COLORS.WoodLight))
 
+	_build_wreck_extras(base, piece, set_main, part, round_part)
+
 	# Move each piece's center to its main part, so it can shrink away nicely
 	for entry in wreck_pieces:
 		var node: Node3D = entry.node
@@ -688,6 +699,114 @@ func _build_wreck(parent: Node3D, zone: Dictionary) -> void:
 		node.position = center
 		for child in node.get_children():
 			(child as Node3D).position -= center
+
+
+## The things that washed ashore around the ship: lanterns and a ship's window
+## (glass), coils of rope, an anchor, a rope ladder, a rowboat, the ship's
+## wheel, a treasure chest and the ship's flag.
+func _build_wreck_extras(base: Transform3D, piece: Callable, set_main: Callable, part: Callable, round_part: Callable) -> void:
+	var glow := func(model: Node3D, size: Vector3, xf: Transform3D, color: Color) -> MeshInstance3D:
+		return Kit.part(model, size, xf, color, {"glow": true})
+
+	# Lanterns (1 glass each)
+	var lantern_spots := [Vector3(6, 0, -6), Vector3(-7, 0, 6), Vector3(11, 0, 17)]
+	for i in lantern_spots.size():
+		var name := "Lantern%d" % (i + 1)
+		var lantern: Node3D = piece.call(name, "Glass", 1)
+		var cf: Transform3D = base * Kit.at(lantern_spots[i].x, 0, lantern_spots[i].z) * Kit.angles(0, i * 0.7, 0)
+		part.call(lantern, Vector3(1.8, 0.4, 1.8), cf * Kit.at(0, 0.2, 0), COLORS.Metal)
+		set_main.call(name, glow.call(lantern, Vector3(1.4, 1.8, 1.4), cf * Kit.at(0, 1.3, 0), COLORS.Glass))
+		part.call(lantern, Vector3(1.9, 0.4, 1.9), cf * Kit.at(0, 2.4, 0), COLORS.Metal)
+		round_part.call(lantern, Vector3(0.3, 1.2, 1.2), cf * Kit.at(0, 2.9, 0) * Kit.angles(0, PI / 2.0, 0), COLORS.Metal, "cylinder")
+
+	# A crate of glass bottles (2 glass)
+	var bottles: Node3D = piece.call("BottleCrate", "Glass", 2)
+	var bottle_cf := base * Kit.at(19, 0, 8) * Kit.angles(0, 0.3, 0)
+	part.call(bottles, Vector3(3.4, 1.6, 2.4), bottle_cf * Kit.at(0, 0.8, 0), COLORS.WoodLight)
+	part.call(bottles, Vector3(3.5, 0.3, 2.5), bottle_cf * Kit.at(0, 1.2, 0), COLORS.WoodDark)
+	var main_bottle: MeshInstance3D
+	for bx in [-1.0, 0.0, 1.0]:
+		for bz in [-0.5, 0.5]:
+			var bottle: MeshInstance3D = round_part.call(bottles, Vector3(1.6, 0.8, 0.8), bottle_cf * Kit.at(bx, 2.0, bz) * Kit.angles(0, 0, PI / 2.0), COLORS.Bottle, "cylinder")
+			round_part.call(bottles, Vector3(0.6, 0.35, 0.35), bottle_cf * Kit.at(bx, 3.0, bz) * Kit.angles(0, 0, PI / 2.0), COLORS.Bottle, "cylinder")
+			if main_bottle == null:
+				main_bottle = bottle
+	set_main.call("BottleCrate", main_bottle)
+
+	# The captain's big window, fallen in the sand (2 glass)
+	var window: Node3D = piece.call("ShipWindow", "Glass", 2)
+	var window_cf := base * Kit.at(-11, 1.3, 9) * Kit.angles(deg_to_rad(-65), 0.4, 0)
+	part.call(window, Vector3(4.4, 4.4, 0.5), window_cf, COLORS.WoodDark)
+	set_main.call("ShipWindow", glow.call(window, Vector3(3.4, 3.4, 0.6), window_cf, COLORS.Glass))
+	part.call(window, Vector3(0.3, 3.4, 0.7), window_cf, COLORS.WoodDark)
+	part.call(window, Vector3(3.4, 0.3, 0.7), window_cf, COLORS.WoodDark)
+
+	# Coils of rope (1 rope each)
+	var coil_spots := [Vector3(-8, 0, -20), Vector3(21, 0, -8), Vector3(-13, 0, 20)]
+	for i in coil_spots.size():
+		var name := "RopeCoil%d" % (i + 1)
+		var coil: Node3D = piece.call(name, "Rope", 1)
+		var cf: Transform3D = base * Kit.at(coil_spots[i].x, 0, coil_spots[i].z)
+		set_main.call(name, round_part.call(coil, Vector3(0.9, 3, 3), cf * Kit.at(0, 0.45, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.Rope, "cylinder"))
+		round_part.call(coil, Vector3(0.8, 2.4, 2.4), cf * Kit.at(0, 1.2, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.RopeDark, "cylinder")
+		round_part.call(coil, Vector3(0.2, 1.0, 1.0), cf * Kit.at(0, 1.65, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.WoodDark, "cylinder")
+
+	# The anchor with its rope (2 rope)
+	var anchor: Node3D = piece.call("Anchor", "Rope", 2)
+	var anchor_cf := base * Kit.at(22, 0, -15) * Kit.angles(0, 0.5, 0)
+	part.call(anchor, Vector3(0.8, 0.8, 7), anchor_cf * Kit.at(0, 0.4, 0), COLORS.Metal)
+	part.call(anchor, Vector3(5, 0.6, 0.6), anchor_cf * Kit.at(0, 0.5, -3.2), COLORS.Metal)
+	for side in [-1, 1]:
+		part.call(anchor, Vector3(0.8, 0.8, 3.6), anchor_cf * Kit.at(side * 1.2, 0.4, 3.2) * Kit.angles(0, side * deg_to_rad(-50), 0), COLORS.Metal)
+	set_main.call("Anchor", round_part.call(anchor, Vector3(1.1, 3.4, 3.4), anchor_cf * Kit.at(3.5, 0.55, -5) * Kit.angles(0, 0, PI / 2.0), COLORS.Rope, "cylinder"))
+	part.call(anchor, Vector3(0.3, 0.3, 3.0), anchor_cf * Kit.at(1.6, 0.3, -4.3) * Kit.angles(0, deg_to_rad(-60), 0), COLORS.Rope)
+
+	# A rope ladder lying in the sand (2 rope)
+	var ladder: Node3D = piece.call("RopeLadder", "Rope", 2)
+	var ladder_cf := base * Kit.at(-24, 0, -2) * Kit.angles(0, 0.2, 0)
+	for side in [-1, 1]:
+		var rail: MeshInstance3D = part.call(ladder, Vector3(0.35, 0.35, 9), ladder_cf * Kit.at(side * 1.1, 0.2, 0), COLORS.Rope)
+		if side == 1:
+			set_main.call("RopeLadder", rail)
+	for i in 8:
+		part.call(ladder, Vector3(2.4, 0.3, 0.45), ladder_cf * Kit.at(0, 0.25, -3.6 + i * 1.05), COLORS.WoodLight)
+
+	# The ship's little rowboat, upside down (3 wood)
+	var rowboat: Node3D = piece.call("Rowboat", "Wood", 3)
+	var boat_cf := base * Kit.at(-24, 0, -15) * Kit.angles(0, 0.4, 0)
+	set_main.call("Rowboat", part.call(rowboat, Vector3(3.4, 0.5, 7), boat_cf * Kit.at(0, 1.9, 0), COLORS.Wood))
+	for side in [-1, 1]:
+		part.call(rowboat, Vector3(0.4, 1.8, 7), boat_cf * Kit.at(side * 1.9, 1.0, 0) * Kit.angles(0, 0, side * deg_to_rad(-15)), COLORS.WoodLight)
+	part.call(rowboat, Vector3(2.8, 1.6, 0.4), boat_cf * Kit.at(0, 1.0, -3.6), COLORS.WoodDark)
+	part.call(rowboat, Vector3(2.8, 1.6, 0.4), boat_cf * Kit.at(0, 1.0, 3.6), COLORS.WoodDark)
+	part.call(rowboat, Vector3(0.4, 0.4, 5), boat_cf * Kit.at(4, 0.2, 1) * Kit.angles(0, 0.3, 0), COLORS.WoodLight) # an oar
+
+	# The ship's wheel, tipped over (2 wood)
+	var wheel: Node3D = piece.call("ShipWheel", "Wood", 2)
+	var wheel_cf := base * Kit.at(20, 1.2, 15) * Kit.angles(deg_to_rad(-20), 0.5, 0)
+	set_main.call("ShipWheel", round_part.call(wheel, Vector3(1.2, 1.2, 1.2), wheel_cf, COLORS.WoodDark, "ball"))
+	for i in 8:
+		var a := i * TAU / 8.0
+		part.call(wheel, Vector3(0.3, 0.3, 5.4), wheel_cf * Kit.angles(0, a, 0), COLORS.WoodLight)
+		var m := a + PI / 8.0
+		var r := 1.9
+		part.call(wheel, Vector3(2.0 * r * tan(PI / 8.0) + 0.15, 0.45, 0.45), wheel_cf * Kit.at(sin(m) * r * cos(PI / 8.0), 0, cos(m) * r * cos(PI / 8.0)) * Kit.angles(0, m, 0), COLORS.Wood)
+
+	# A treasure chest (2 wood)
+	var chest: Node3D = piece.call("TreasureChest", "Wood", 2)
+	var chest_cf := base * Kit.at(-16, 0, -19) * Kit.angles(0, -0.5, 0)
+	set_main.call("TreasureChest", part.call(chest, Vector3(3.2, 1.8, 2.2), chest_cf * Kit.at(0, 0.9, 0), COLORS.Wood))
+	round_part.call(chest, Vector3(3.2, 2.2, 2.2), chest_cf * Kit.at(0, 1.8, 0), COLORS.WoodDark, "cylinder")
+	for x in [-1.1, 1.1]:
+		part.call(chest, Vector3(0.3, 2.0, 2.3), chest_cf * Kit.at(x, 1.0, 0), COLORS.Gold)
+	Kit.part(chest, Vector3(0.6, 0.7, 0.2), chest_cf * Kit.at(0, 1.6, -1.15), COLORS.Gold, {"glow": true, "solid": false})
+
+	# The ship's flag, stuck in the sand (1 cloth)
+	var flag: Node3D = piece.call("Flag", "Cloth", 1)
+	var flag_cf := base * Kit.at(25, 0, 1) * Kit.angles(deg_to_rad(8), 0, deg_to_rad(-6))
+	part.call(flag, Vector3(0.35, 7, 0.35), flag_cf * Kit.at(0, 3.5, 0), COLORS.WoodDark)
+	set_main.call("Flag", part.call(flag, Vector3(0.15, 2.4, 3.4), flag_cf * Kit.at(0, 5.8, -1.8), COLORS.Flag))
+	part.call(flag, Vector3(0.17, 0.6, 3.4), flag_cf * Kit.at(0, 5.8, -1.8), COLORS.Cloth)
 
 
 # Sun, sky and mist --------------------------------------------------------------

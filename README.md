@@ -1,8 +1,27 @@
 # Shipwreck Island (Godot version)
 
 A calm building game for Windows, made with Godot 4: no internet, no accounts,
-no chat. Take the shipwreck apart, carry the wood and cloth to the build sites,
-and build houses for the crew.
+no chat. Take the shipwreck apart, carry the wood, cloth, rope and glass to the
+build sites, and build houses for the crew.
+
+## The houses
+
+Every build site has its own house, built step by step. Each thing you bring
+makes one more part pop into place, and the next part waits as a see-through
+ghost. Floating pictures above the site show what to bring next (a plank "x3",
+a glass pane "x2"...), so it works without reading.
+
+| Site | House | Steps |
+| --- | --- | --- |
+| 1 (nearest the beach) | Sail tent | Poles (3 wood), Ropes (2 rope), Sail roof (4 cloth), Lantern (1 glass) |
+| 2 | Log cabin | Floor (3 wood), Walls and windows (6 wood, 2 glass), Roof (4 wood) |
+| 3 | Lookout tower | Legs (4 wood), Floor and ladder (3 wood, 2 rope), Little room (4 wood, 2 glass), Roof and flag (3 cloth) |
+
+Materials: brown planks (Wood), white bundles (Cloth), yellow coils (Rope) and
+blue panes (Glass). The wreck has lanterns, a crate of bottles and the
+captain's window for glass, and rope coils, an anchor and a rope ladder for
+rope, plus a rowboat, the ship's wheel, a treasure chest and the flag.
+The amounts are in `scripts/config.gd`.
 
 (It started as a Roblox game; that version is still in the git history before
 the "Remove the Roblox version" commit.)
@@ -63,15 +82,15 @@ project.godot        Godot project settings
 main.tscn            the only scene; everything is built by scripts
 export_presets.cfg   the Windows export settings
 scripts/
-  config.gd          all the numbers: materials, recipes, hold times, crew names
+  config.gd          all the numbers: materials, houses and their steps, crew names
   main.gd            the game: wreck, carrying, building, crew, saving
   island_builder.gd  builds the island from a seed
   mesh_kit.gd        helpers to make low-poly parts and triangle meshes
   player.gd          walking, jumping, camera, carrying
   character.gd       the blocky person used for the player and the crew
   sailor.gd          a crew member who walks to their new house
-  build_site.gd      a build site and the house it turns into
-  item.gd            a loose plank or cloth bundle
+  build_site.gd      a build site, and the three house shapes it builds step by step
+  item.gd            a loose plank, cloth bundle, rope coil or glass pane
   hud.gd             on-screen text, Drop button, Esc menu
   save_game.gd       save and load the JSON file
 ```

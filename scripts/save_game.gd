@@ -8,7 +8,8 @@ extends RefCounted
 
 const Config = preload("res://scripts/config.gd")
 
-const SAVE_VERSION := 1
+# 2: houses are built in steps and differ per site (version 1 saves still load)
+const SAVE_VERSION := 2
 
 
 ## Returns the saved island, or an empty Dictionary for a new island.
