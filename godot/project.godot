@@ -1,0 +1,39 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="Shipwreck Island"
+config/description="A calm building game: take apart the shipwreck and build homes for the crew."
+config/version="1.0"
+run/main_scene="res://main.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="ShipwreckIsland"
+config/features=PackedStringArray("4.5", "Forward Plus")
+config/icon="res://icon.png"
+boot_splash/bg_color=Color(0.588, 0.808, 0.839, 1)
+boot_splash/image="res://icon.png"
+boot_splash/fullsize=false
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/mode=2
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[physics]
+
+3d/default_gravity=60.0
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
