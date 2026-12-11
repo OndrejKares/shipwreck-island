@@ -6,6 +6,8 @@ signal drop_pressed
 signal new_island_confirmed
 signal quit_pressed
 
+const Config = preload("res://scripts/config.gd")
+
 const TEXT := Color8(245, 240, 225)
 const PANEL := Color(0.157, 0.196, 0.176, 0.78)
 
@@ -14,6 +16,7 @@ var _prompt_label: Label
 var _prompt_bar: ProgressBar
 var _carry_panel: PanelContainer
 var _carry_label: Label
+var _carry_swatch: ColorRect
 var _message_panel: PanelContainer
 var _message_label: Label
 var _message_count := 0
@@ -65,6 +68,10 @@ func _ready() -> void:
 	var carry_row := HBoxContainer.new()
 	carry_row.add_theme_constant_override("separation", 18)
 	_carry_panel.add_child(carry_row)
+	_carry_swatch = ColorRect.new()
+	_carry_swatch.custom_minimum_size = Vector2(36, 36)
+	_carry_swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	carry_row.add_child(_carry_swatch)
 	_carry_label = _label(carry_row, 26)
 	var drop_button := _button(carry_row, "Drop (G)")
 	drop_button.pressed.connect(func(): drop_pressed.emit())
@@ -215,6 +222,8 @@ func hide_prompt() -> void:
 func set_carrying(material: String) -> void:
 	_carry_panel.visible = material != ""
 	_carry_label.text = "Carrying: %s" % material
+	if Config.MATERIALS.has(material):
+		_carry_swatch.color = Config.MATERIALS[material].color
 
 
 func set_houses(built: int, total: int) -> void:
