@@ -300,23 +300,18 @@ func _process(delta: float) -> void:
 ## wants something you carry wins.
 func _find_target() -> Dictionary:
 	var center := player.global_position + Vector3(0, 2.7, 0)
-	var best := {}
-	var best_distance := INF
-	var consider := func(candidate: Dictionary, d: float) -> void:
-		if d < best_distance:
-			best = candidate
-			best_distance = d
+	var candidates := [] # [distance, target]
 
 	if not player.carried.is_empty():
 		for site in sites.values():
 			var d := center.distance_to(site.prompt_position())
 			if not site.built and d <= Config.BUILD_DISTANCE and _first_wanted(site) != "":
-				consider.call({"kind": "site", "site": site, "key": site.site_id}, d)
+				candidates.append([d, {"kind": "site", "site": site, "key": site.site_id}])
 		var bench_d := center.distance_to(workbench.prompt_position())
 		if workbench.built and bench_d <= Config.BUILD_DISTANCE and _first_wanted(workbench) != "":
-			consider.call({"kind": "bench", "key": "bench"}, bench_d)
-		if not best.is_empty():
-			return best
+			candidates.append([bench_d, {"kind": "bench", "key": "bench"}])
+		if not candidates.is_empty():
+			return _closest(candidates)
 
 	if raft and not raft.sailing:
 		var d := minf(center.distance_to(raft.boarding_spot()), center.distance_to(raft.global_position))
@@ -331,28 +326,41 @@ func _find_target() -> Dictionary:
 		var item := child as Item
 		if item == null or item.is_queued_for_deletion() or item.freeze:
 			continue
-		consider.call({"kind": "item", "item": item, "key": "item%d" % item.get_instance_id()}, center.distance_to(item.global_position) if center.distance_to(item.global_position) <= Config.PICKUP_DISTANCE else INF)
+		var d := center.distance_to(item.global_position)
+		if d <= Config.PICKUP_DISTANCE:
+			candidates.append([d, {"kind": "item", "item": item, "key": "item%d" % item.get_instance_id()}])
 
 	for entry in pieces.values():
 		var main: Node3D = entry.main
 		var d := center.distance_to(main.global_position)
 		if d <= Config.DISMANTLE_DISTANCE:
-			consider.call({"kind": "piece", "entry": entry, "key": entry.id}, d)
+			candidates.append([d, {"kind": "piece", "entry": entry, "key": entry.id}])
 
 	for site in sites.values():
 		var d := center.distance_to(site.prompt_position())
 		if not site.built and d <= Config.BUILD_DISTANCE:
-			consider.call({"kind": "site", "site": site, "key": site.site_id}, d)
+			candidates.append([d, {"kind": "site", "site": site, "key": site.site_id}])
 	if workbench.built:
 		var d := center.distance_to(workbench.prompt_position())
 		if d <= Config.BUILD_DISTANCE:
-			consider.call({"kind": "bench", "key": "bench"}, d)
+			candidates.append([d, {"kind": "bench", "key": "bench"}])
 
-	if best.is_empty() and _has_tool("FishingRod") and not _fishing:
+	if not candidates.is_empty():
+		return _closest(candidates)
+	if _has_tool("FishingRod") and not _fishing:
 		var f := sea_loot.nearest(player.global_position, Config.FISHING_RANGE)
 		if not f.is_empty():
 			return {"kind": "float", "float": f, "key": "float"}
-	return best
+	return {}
+
+
+## The target with the smallest distance from a list of [distance, target].
+static func _closest(candidates: Array) -> Dictionary:
+	var best: Array = candidates[0]
+	for c in candidates:
+		if c[0] < best[0]:
+			best = c
+	return best[1]
 
 
 func _has_tool(tool_name: String) -> bool:
