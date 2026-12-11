@@ -66,8 +66,13 @@ func wave(seconds := 3.0) -> void:
 	_wave_time = seconds
 
 
-## Holds both arms forward (carrying something).
-func hold_arms_out(holding: bool) -> void:
+## Holds both arms forward (carrying something). angle: how high, in radians.
+func hold_arms_out(holding: bool, angle := 1.3) -> void:
 	if holding:
 		for arm in _arms:
-			arm.rotation = Vector3(1.3, 0, 0)
+			arm.rotation = Vector3(angle, 0, 0)
+
+
+## Swings the right arm up and down, like hammering. t counts down to 0.
+func swing_arm(t: float) -> void:
+	_arms[1].rotation = Vector3(1.2 + 1.3 * absf(sin(t * TAU * 2.0)), 0, 0)

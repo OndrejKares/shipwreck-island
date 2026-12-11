@@ -1,7 +1,7 @@
 extends RefCounted
 ## Saves and loads the island to a small JSON file on this computer:
 ## which wreck pieces are gone, what each build site has, who lives where,
-## and items lying around.
+## items lying around, the tools you made and whether you caught the parrot.
 ##
 ## On Windows the file is %APPDATA%\ShipwreckIsland\save.json.
 ## Delete that file (or use "Start a new island" in the Esc menu) to start over.
@@ -9,7 +9,8 @@ extends RefCounted
 const Config = preload("res://scripts/config.gd")
 
 # 2: houses are built in steps and differ per site (version 1 saves still load)
-const SAVE_VERSION := 2
+# 3: the workshop, its tools and the parrot (version 2 saves still load)
+const SAVE_VERSION := 3
 
 
 ## Returns the saved island, or an empty Dictionary for a new island.

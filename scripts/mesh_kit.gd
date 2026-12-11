@@ -6,7 +6,8 @@ extends RefCounted
 ##  * a MeshKit object: collects lots of flat-shaded triangles (ground, mountains,
 ##    tree tops) into one mesh, which is much faster to draw than many parts.
 
-const WORLD_LAYER := 1 # physics layer for the ground, walls and anything solid
+const WORLD_LAYER := 1 # physics layer for the ground and anything solid
+const WALL_LAYER := 8 # invisible walls: they stop the player, but not the camera
 
 static var _materials := {}
 static var _vertex_material: StandardMaterial3D
@@ -146,9 +147,9 @@ static func part(parent: Node, size: Vector3, xform: Transform3D, color: Color, 
 
 
 ## An invisible solid box (walls, etc.).
-static func solid_box(parent: Node, size: Vector3, position: Vector3) -> void:
+static func solid_box(parent: Node, size: Vector3, position: Vector3, layer := WORLD_LAYER) -> void:
 	var body := StaticBody3D.new()
-	body.collision_layer = WORLD_LAYER
+	body.collision_layer = layer
 	body.collision_mask = 0
 	body.position = position
 	var shape := CollisionShape3D.new()
