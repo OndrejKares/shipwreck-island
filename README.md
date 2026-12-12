@@ -53,6 +53,34 @@ come close; after three times it gets tired and lands on the old stump, and you
 can catch it with E. Then it rides on your shoulder, and every so often flies
 off and brings you something.
 
+## Furniture, going inside, and the crew's day
+
+Once a house stands, it wants furniture. See-through ghosts inside the house
+and floating pictures above it show what still goes in. The workbench makes
+furniture too, taking turns with the tools (a tool, then a piece of
+furniture). A new piece jumps out of the chest into your hands: carry it to
+the house and press E. When a house has everything, there's confetti.
+
+| House | Furniture |
+| --- | --- |
+| Sail tent | Hammock (1 Rope, 1 Cloth), Chair (1 Wood), Sea chest (2 Wood, 1 Rope) |
+| Log cabin | Bed (2 Wood, 1 Cloth), Table (2 Wood), Chair (1 Wood), Lamp (1 Glass, 1 Wood) |
+| Lookout tower | Bed (2 Wood, 1 Cloth), Telescope (1 Glass, 1 Wood), Chair (1 Wood) |
+
+You can walk into the finished houses: up the ramp into the log cabin, into
+the tent, and up the tower's ladder (E at the foot of the ladder, E again
+inside the little room to climb down). The roof hides while you're inside so
+you can see in.
+
+The island has days now (5 minutes each, in `DAY_SECONDS`): a pink morning,
+the day, a golden evening and a soft blue night. Each sailor follows a simple
+routine. In the morning they come out and stretch; by day they walk the paths
+to the village square, the campfire (warming their hands), the workshop
+(hammering), the beach and each other's houses; in the evening they go home
+and sit on the chair, look through the telescope or look in the sea chest;
+at night they sleep in the bed or hammock (or nap on the floor until you
+bring one).
+
 (It started as a Roblox game; that version is still in the git history before
 the "Remove the Roblox version" commit.)
 
@@ -74,7 +102,7 @@ the "Remove the Roblox version" commit.)
 | --- | --- | --- |
 | Walk | WASD or arrow keys | Left stick |
 | Jump | Space | A |
-| Use (pick up, add to a house, fish, sail, catch the parrot) | E | X |
+| Use (pick up, add to a house, put furniture in, climb the ladder, fish, sail, catch the parrot) | E | X |
 | Take apart a wreck piece | Hold E | Hold X |
 | Drop what you carry (one at a time) | G, or the Drop button | B |
 | Turn the camera | Drag with the mouse | Right stick |
@@ -100,8 +128,8 @@ The .exe is the whole game; you can copy it to another PC on a USB stick.
 
 ## Saving
 
-The island saves by itself every minute, when a house or tool is finished, and
-when the game closes. Saves from older versions still load. The save is `%APPDATA%\ShipwreckIsland\save.json` (paste that in the
+The island saves by itself every minute, when a house, tool or piece of
+furniture is finished or put in, and when the game closes. Saves from older versions still load. The save is `%APPDATA%\ShipwreckIsland\save.json` (paste that in the
 File Explorer address bar to find it). To start over, use **Esc > Start a new
 island**, or delete that file.
 
@@ -112,16 +140,18 @@ project.godot        Godot project settings
 main.tscn            the only scene; everything is built by scripts
 export_presets.cfg   the Windows export settings
 scripts/
-  config.gd          all the numbers: materials, houses, workshop, tools, crew names
-  main.gd            the game: wreck, carrying, building, crew, saving
+  config.gd          all the numbers: materials, houses, workshop, tools, furniture, crew, day length
+  main.gd            the game: wreck, carrying, building, furniture, crew, the day, saving
   island_builder.gd  builds the island from a seed, the pier and the little island
   mesh_kit.gd        helpers to make low-poly parts and triangle meshes
   player.gd          walking, jumping, camera, carrying
   character.gd       the blocky person used for the player and the crew
-  sailor.gd          a crew member who walks to their new house
-  build_site.gd      a build site, and the house and workshop shapes it builds step by step
-  workshop.gd        the workbench that makes tools, and the picture board
+  sailor.gd          a crew member: moves into their house, then their daily routine
+  build_site.gd      a build site, the house and workshop shapes it builds step by step,
+                     and the inside of a finished house (furniture, ladder, routes in)
+  workshop.gd        the workbench that makes tools and furniture, and the picture board
   tool_models.gd     the look of the tools, the parrot and the treasure chest
+  furniture_models.gd the look of the furniture
   sea_loot.gd        barrels and crates floating in the sea
   raft.gd            the raft that sails to the little island
   parrot.gd          the parrot: catching it, and its trips for presents

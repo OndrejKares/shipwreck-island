@@ -22,6 +22,8 @@ var carried: Array[Item] = [] # the last one is on top
 var capacity := 1
 var spawn_transform := Transform3D.IDENTITY
 var riding := false # on the raft: the raft moves the player, no walking
+var climbing := false # on the tower's ladder (main.gd moves the player)
+var indoors := false # inside a house: the camera looks down from higher up
 
 var _gear: Node3D # the tools the player wears
 var _barrow: Node3D
@@ -32,6 +34,7 @@ var _spring: SpringArm3D
 var _yaw := 0.0
 var _pitch := deg_to_rad(-22.0)
 var _distance := 26.0
+var _indoor_blend := 0.0
 
 
 func _ready() -> void:
@@ -93,7 +96,7 @@ func respawn() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if riding:
+	if riding or climbing:
 		velocity = Vector3.ZERO
 		model.animate(delta, 0.0)
 		model.hold_arms_out(not carried.is_empty() or _barrow != null, 0.9 if _barrow else 1.3)
@@ -137,8 +140,13 @@ func _process(delta: float) -> void:
 
 	var target := global_position + Vector3(0, 3.5, 0)
 	_pivot.global_position = _pivot.global_position.lerp(target, clampf(delta * 10.0, 0, 1))
-	_pivot.rotation = Vector3(_pitch, _yaw, 0)
-	_spring.spring_length = lerpf(_spring.spring_length, _distance, clampf(delta * 8.0, 0, 1))
+	# Inside a house (its roof hides) the camera looks down from higher up and
+	# comes a bit closer, so the walls don't get in the way
+	_indoor_blend = move_toward(_indoor_blend, 1.0 if indoors else 0.0, delta * 2.0)
+	var pitch := lerpf(_pitch, minf(_pitch, deg_to_rad(-55)), _indoor_blend)
+	var distance := lerpf(_distance, minf(_distance, 22.0), _indoor_blend)
+	_pivot.rotation = Vector3(pitch, _yaw, 0)
+	_spring.spring_length = lerpf(_spring.spring_length, distance, clampf(delta * 8.0, 0, 1))
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -8,10 +8,17 @@ extends Node3D
 ## to bring next, so it works without reading.
 ##
 ## Its front (-Z) is where the door goes, and where a sailor will stand.
+##
+## A finished house can be walked into (the roof hides while you're inside so
+## you can see), and it wants furniture from the workbench: see-through ghosts
+## inside and floating pictures above the house show what still goes in.
+## The sailor who lives there uses the bed, chair and so on (see sailor.gd).
 
 const Config = preload("res://scripts/config.gd")
 const Kit = preload("res://scripts/mesh_kit.gd")
 const Item = preload("res://scripts/item.gd")
+const Tools = preload("res://scripts/tool_models.gd")
+const Furniture = preload("res://scripts/furniture_models.gd")
 
 const GHOST_COLOR := Color(1.0, 0.957, 0.839)
 
@@ -23,12 +30,44 @@ const CREAM := Color8(241, 230, 204)
 const WINDOW := Color8(255, 231, 168)
 const DOOR := Color8(110, 74, 50)
 
+# Inside the finished houses, in house coordinates (y = 0 is the ground, the
+# door is at -Z):
+#   box:       the inside, [lowest corner, highest corner] (for "is the player in here?")
+#   route:     how a sailor walks in: [x, y, z, on_ground]; the last point is the middle
+#   furniture: where each piece goes: [x, y, z, turn]
+#   ladder:    (tower) where the player climbs: bottom, top, and where you land going down
+const INSIDE := {
+	"tent": {
+		"box": [Vector3(-5.5, -1.0, -5.0), Vector3(5.5, 7.0, 5.0)],
+		"route": [[0, 0, -8.5, true], [0, 0, -5.5, true], [0, 0, -1.2, true]],
+		"furniture": {"Hammock": [-2.5, 0, 0.6, 0.0], "Chair": [2.1, 0, -1.6, 0.0], "Chest": [2.3, 0, 2.6, PI / 2.0]},
+	},
+	"cabin": {
+		"box": [Vector3(-6.5, -1.0, -5.8), Vector3(6.5, 9.0, 5.8)],
+		"route": [[0, 0, -10.5, true], [0, 0, -9.3, true], [0, 1.2, -5.2, false], [0, 1.2, -1.2, false]],
+		"furniture": {"Bed": [-4.1, 1.2, 2.5, 0.0], "Table": [3.0, 1.2, 2.9, 0.0], "Chair": [3.0, 1.2, 0.7, PI], "Lamp": [-5.2, 1.2, -4.3, 0.0]},
+	},
+	"tower": {
+		"box": [Vector3(-3.7, 6.6, -5.0), Vector3(3.7, 15.0, 3.7)],
+		"route": [[0, 0, -9.0, true], [0, 0, -5.7, true], [0, 7.4, -5.7, false], [0, 7.4, -4.3, false], [0, 7.4, -1.2, false]],
+		"furniture": {"Bed": [-2.0, 7.4, 1.0, 0.0], "Telescope": [2.0, 7.4, -0.2, -PI / 2.0], "Chair": [1.4, 7.4, 2.4, PI / 2.0]},
+		"ladder": [Vector3(0, 0, -6.6), Vector3(0, 7.5, -2.0), Vector3(0, 0.3, -7.6)],
+	},
+}
+
 var site_id := ""
 var recipe_name := ""
 var recipe: Dictionary
 var size := Vector3(14, 1, 12)
 var delivered := {} # material -> how many were brought in total
 var built := false
+var furniture: Array = [] # the furniture brought into this house
+
+var _roof: Array = [] # roof parts, hidden while the player is inside
+var _open := false
+var _furniture_root: Node3D
+var _furniture_models := {} # furniture name -> model inside the house
+var _wish: Node3D # floating pictures of the furniture that still goes in
 
 var _ghost: MeshInstance3D
 var _label: Label3D
@@ -175,6 +214,173 @@ func prompt_position() -> Vector3:
 	return global_position
 
 
+# Inside the house: walking in, furniture, and the sailor's spots ------------------
+
+func _inside() -> Dictionary:
+	return INSIDE.get(recipe.get("model", ""), {})
+
+
+## House coordinates (y = 0 on the ground) to world coordinates.
+func house_point(local: Vector3) -> Vector3:
+	return global_transform * (local + Vector3(0, -size.y / 2.0, 0))
+
+
+## Is this point (in the world) inside the finished house?
+func contains(point: Vector3) -> bool:
+	var box: Array = _inside().get("box", [])
+	if not built or box.is_empty():
+		return false
+	var local := global_transform.affine_inverse() * point + Vector3(0, size.y / 2.0, 0)
+	var low: Vector3 = box[0]
+	var high: Vector3 = box[1]
+	return local.x > low.x and local.x < high.x and local.y > low.y and local.y < high.y and local.z > low.z and local.z < high.z
+
+
+## Hides the roof while the player is inside, so the camera can see in.
+func set_open(open: bool) -> void:
+	if open == _open:
+		return
+	_open = open
+	for node in _roof:
+		if is_instance_valid(node):
+			(node as Node3D).visible = not open
+
+
+## The tower's ladder, in the world: [bottom, top (inside the room), landing when you go down].
+## Empty for houses without a ladder.
+func ladder() -> Array:
+	var points := []
+	for p in _inside().get("ladder", []):
+		points.append(house_point(p))
+	return points
+
+
+## The player's way up or down the tower's ladder, in the world.
+func ladder_path(up: bool) -> Array:
+	var points := [Vector3(0, 0.2, -6.0), Vector3(0, 7.6, -6.0), Vector3(0, 7.6, -2.0)]
+	if not up:
+		points = [Vector3(0, 7.6, -2.0), Vector3(0, 7.6, -6.0), Vector3(0, 0.2, -6.0), Vector3(0, 0.2, -7.8)]
+	var path := []
+	for p in points:
+		path.append(house_point(p))
+	return path
+
+
+## How a sailor walks in: [{p: Vector3, ground: bool}], from out front to the middle.
+func route_in() -> Array:
+	var route := []
+	for r in _inside().get("route", []):
+		route.append({"p": house_point(Vector3(r[0], r[1], r[2])), "ground": r[3]})
+	return route
+
+
+func furniture_list() -> Array:
+	return Config.HOUSE_FURNITURE.get(recipe_name, [])
+
+
+func has_furniture(furniture_name: String) -> bool:
+	return furniture.has(furniture_name)
+
+
+## Does this house want this piece of furniture now?
+func wants_furniture(furniture_name: String) -> bool:
+	return built and furniture_list().has(furniture_name) and not furniture.has(furniture_name)
+
+
+## The furniture that still goes in, in order.
+func missing_furniture() -> Array:
+	if not built:
+		return []
+	var missing := []
+	for f in furniture_list():
+		if not furniture.has(f):
+			missing.append(f)
+	return missing
+
+
+func is_furnished() -> bool:
+	return built and missing_furniture().is_empty()
+
+
+## Puts a piece of furniture in. instant: no pop (loading a save).
+func add_furniture(furniture_name: String, instant := false) -> void:
+	if not furniture_list().has(furniture_name) or furniture.has(furniture_name):
+		return
+	furniture.append(furniture_name)
+	if built:
+		_update_furniture(instant)
+
+
+## A sailor's spot at a piece of furniture: {pos, yaw} (pos on the floor), or {}
+## when it isn't in the house.
+func furniture_spot(furniture_name: String) -> Dictionary:
+	var spots: Dictionary = _inside().get("furniture", {})
+	if not spots.has(furniture_name) or not furniture.has(furniture_name):
+		return {}
+	var f: Array = spots[furniture_name]
+	var turn: float = f[3] + global_rotation.y
+	return {"pos": house_point(Vector3(f[0], f[1], f[2])), "yaw": turn}
+
+
+## The middle of the house, inside (where a sailor's way in ends).
+func middle() -> Vector3:
+	var route: Array = _inside().get("route", [])
+	var r: Array = route[-1]
+	return house_point(Vector3(r[0], r[1], r[2]))
+
+
+func _update_furniture(instant: bool) -> void:
+	var spots: Dictionary = _inside().get("furniture", {})
+	for f in furniture_list():
+		if not spots.has(f):
+			continue
+		var model: Node3D = _furniture_models.get(f)
+		if model == null:
+			model = Tools.make(_furniture_root, f)
+			var spot: Array = spots[f]
+			model.transform = Transform3D(Basis(Vector3.UP, spot[3]), Vector3(spot[0], spot[1], spot[2]))
+			_furniture_models[f] = model
+		if furniture.has(f):
+			if model.get_meta("state", "") != "placed":
+				Tools.set_look(model, "normal")
+				if not instant:
+					model.scale = Vector3(0.2, 0.2, 0.2)
+					var tween := create_tween()
+					tween.tween_property(model, "scale", Vector3.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+				model.set_meta("state", "placed")
+		elif model.get_meta("state", "") != "ghost":
+			# Still missing: a see-through ghost where it will go
+			Tools.set_look(model, "ghost")
+			model.set_meta("state", "ghost")
+
+	# Floating pictures above the house of what still goes in
+	for child in _wish.get_children():
+		child.queue_free()
+	var missing := missing_furniture()
+	var spacing := 4.0
+	var x := -spacing * (missing.size() - 1) / 2.0
+	for f in missing:
+		var holder := Node3D.new()
+		holder.position = Vector3(x, 0, 0)
+		_wish.add_child(holder)
+		var spin := Node3D.new()
+		spin.name = "Spin"
+		spin.rotation = Vector3(deg_to_rad(20), 0, 0)
+		holder.add_child(spin)
+		var model := Tools.make(spin, f)
+		var fit := 2.8 / Tools.model_size(f)
+		model.scale = Vector3(fit, fit, fit)
+		model.position = Vector3(0, -1.2, 0)
+		Tools.no_shadows(model)
+		for light in model.find_children("*", "OmniLight3D", true, false):
+			(light as OmniLight3D).visible = false
+		for mesh in model.find_children("*", "MeshInstance3D", true, false):
+			(mesh as MeshInstance3D).visibility_range_end = 90.0
+		x += spacing
+	if not instant and missing.is_empty():
+		_confetti()
+
+
 # Showing the progress --------------------------------------------------------------
 
 func _update(instant: bool) -> void:
@@ -221,15 +427,14 @@ func _set_ghost(group: Node3D, ghost: bool) -> void:
 	if group.get_meta("ghost", false) == ghost:
 		return
 	group.set_meta("ghost", ghost)
-	for child in group.get_children():
-		if child is MeshInstance3D:
-			var mesh := child as MeshInstance3D
-			if not mesh.has_meta("look"):
-				mesh.set_meta("look", mesh.material_override)
-			mesh.material_override = Kit.material(GHOST_COLOR, false, 0.35) if ghost else mesh.get_meta("look")
-			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if ghost else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		for light in child.find_children("*", "OmniLight3D", true, false):
-			(light as OmniLight3D).visible = not ghost
+	for node in group.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if not mesh.has_meta("look"):
+			mesh.set_meta("look", mesh.material_override)
+		mesh.material_override = Kit.material(GHOST_COLOR, false, 0.35) if ghost else mesh.get_meta("look")
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if ghost else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for light in group.find_children("*", "OmniLight3D", true, false):
+		(light as OmniLight3D).visible = not ghost
 
 
 ## A row of little material models with "x2" next to each, above the site.
@@ -266,14 +471,15 @@ func _rebuild_icons() -> void:
 
 
 func _process(delta: float) -> void:
-	if built or _icons == null:
+	var icons := _icons if not built else _wish
+	if icons == null or icons.get_child_count() == 0:
 		return
 	# The pictures turn to face the camera, and the models in them spin slowly
 	var camera := get_viewport().get_camera_3d()
 	if camera:
-		var to_camera := camera.global_position - _icons.global_position
-		_icons.global_rotation = Vector3(0, atan2(to_camera.x, to_camera.z), 0)
-	for holder in _icons.get_children():
+		var to_camera := camera.global_position - icons.global_position
+		icons.global_rotation = Vector3(0, atan2(to_camera.x, to_camera.z), 0)
+	for holder in icons.get_children():
 		var spin := holder.get_node_or_null("Spin") as Node3D
 		if spin:
 			spin.rotate_y(delta * 1.2)
@@ -290,6 +496,16 @@ func complete(from_save: bool) -> void:
 
 	# The finished house is rebuilt with solid walls
 	var house := _make_house(true)
+	if is_house():
+		_furniture_root = Node3D.new()
+		_furniture_root.name = "Furniture"
+		_furniture_root.position = Vector3(0, -size.y / 2.0, 0)
+		add_child(_furniture_root)
+		_wish = Node3D.new()
+		_wish.name = "Wishes"
+		_wish.position = Vector3(0, clampf(_height + 3.0, 10.0, 12.0), -size.z / 2.0)
+		add_child(_wish)
+		_update_furniture(true)
 	if from_save:
 		return
 	var tween := create_tween()
@@ -309,6 +525,7 @@ func _make_house(solid: bool) -> Node3D:
 	_solid = solid
 	_slots = {}
 	_shown = {}
+	_roof = []
 	var house := Node3D.new()
 	house.name = "House"
 	house.position = Vector3(0, -size.y / 2.0, 0) # on the ground, where the slab is
@@ -348,6 +565,9 @@ func part(group: Node3D, part_size: Vector3, xform: Transform3D, color: Color, o
 	var o := opts.duplicate()
 	if not _solid or o.get("glow", false):
 		o["solid"] = false
+	# Finished houses stop the player but not the camera, so the camera can
+	# look into a house you walked into
+	o["layer"] = Kit.WALL_LAYER
 	return Kit.part(group, part_size, xform, color, o)
 
 
@@ -404,8 +624,8 @@ func _make_tent(house: Node3D) -> float:
 		var g := slot(house, 1, "Rope")
 		var peg_z: float = z + signf(z) * 2.4
 		for x in [-3.5, 3.5]:
-			beam(g, Vector3(0, ridge, z), Vector3(x, 0.3, peg_z), 0.16, Config.MATERIALS.Rope.color)
-			part(g, Vector3(0.4, 0.9, 0.4), Kit.at(x, 0.2, peg_z), WOOD_DARK)
+			beam(g, Vector3(0, ridge, z), Vector3(x, 0.3, peg_z), 0.16, Config.MATERIALS.Rope.color, {"solid": false})
+			part(g, Vector3(0.4, 0.9, 0.4), Kit.at(x, 0.2, peg_z), WOOD_DARK, {"solid": false})
 
 	# 3. Sail cloth: four panels, striped like a beach tent
 	var angle := atan2(ridge, half_x)
@@ -415,11 +635,11 @@ func _make_tent(house: Node3D) -> float:
 			var g := slot(house, 2, "Cloth")
 			var a := Vector3(side * (half_x + 0.4), 0.2, z)
 			var b := Vector3(side * 0.05, ridge + 0.35, z)
-			board(g, a, b, half_z + 0.2, 0.2, CREAM)
+			_roof.append(board(g, a, b, half_z + 0.2, 0.2, CREAM))
 			# Red stripes across the panel
 			for t in [0.25, 0.6]:
 				var p := a.lerp(b, t)
-				part(g, Vector3(0.24, slope * 0.12, half_z + 0.24), Transform3D(beam_xform(a, b).basis, p), ROOF)
+				_roof.append(part(g, Vector3(0.24, slope * 0.12, half_z + 0.24), Transform3D(beam_xform(a, b).basis, p), ROOF))
 	# 4. A glowing lantern hanging under the ridge, at the front
 	var lamp := slot(house, 3, "Glass")
 	part(lamp, Vector3(0.12, 1.4, 0.12), Kit.at(0, ridge - 1.0, -half_z - 0.4), WOOD_DARK)
@@ -430,9 +650,6 @@ func _make_tent(house: Node3D) -> float:
 	light.omni_range = 12
 	light.light_energy = 1.2
 	glass.add_child(light)
-	# A little bed inside, so it looks lived in (comes with the last pole)
-	part(top, Vector3(3, 0.6, 5), Kit.at(-2.2, 0.6, 1), Config.MATERIALS.Cloth.color)
-	part(top, Vector3(3, 0.5, 1.4), Kit.at(-2.2, 1.1, 2.6), ROOF)
 	return ridge
 
 
@@ -442,7 +659,7 @@ func _make_cabin(house: Node3D) -> float:
 	var depth := size.z - 1.0
 	var floor_y := 1.2
 	var log_size := 1.0
-	var layers := 6
+	var layers := 7 # tall enough to walk in through the door
 	var wall_top := floor_y + layers * log_size
 
 	# 1. Floor: three wide planks
@@ -460,7 +677,7 @@ func _make_cabin(house: Node3D) -> float:
 		var y := floor_y + log_size / 2.0 + layer * log_size
 		var color := WOOD if layer % 2 == 0 else WOOD_DARK
 		var gaps := []
-		if y < floor_y + 4.6:
+		if y < floor_y + 5.6:
 			gaps.append(door_gap)
 		if y > window_y[0] and y < window_y[1]:
 			gaps.append_array(windows)
@@ -489,19 +706,28 @@ func _make_cabin(house: Node3D) -> float:
 			var g := slot(house, 2, "Wood")
 			roof_groups.append(g)
 			var xf := Kit.at(side * roof_width / 4.0, wall_top + roof_rise, z) * Kit.angles(0, 0, -side * angle)
-			part(g, Vector3(slab_length, 0.6, half_depth), xf, ROOF)
-			part(g, Vector3(slab_length * 0.3, 0.62, half_depth + 0.02), xf, CREAM, {"solid": false})
+			_roof.append(part(g, Vector3(slab_length, 0.6, half_depth), xf, ROOF))
+			_roof.append(part(g, Vector3(slab_length * 0.3, 0.62, half_depth + 0.02), xf, CREAM, {"solid": false}))
 	# Gables: the triangles under the roof, front and back
 	var gable_height := (width / 2.0) * tan(angle)
 	for i in 2:
 		var z: float = [-depth / 2.0, depth / 2.0][i]
 		var kit := Kit.new()
 		kit.tri(Vector3(-width / 2.0, wall_top, z), Vector3(width / 2.0, wall_top, z), Vector3(0, wall_top + gable_height, z), Vector3(0, 0, signf(z)), WOOD)
-		kit.commit(roof_groups[i * 2], "Gable")
-	# The door comes with the very last roof slab
+		_roof.append(kit.commit(roof_groups[i * 2], "Gable"))
+	# The door (standing open, so you can walk in) and a ramp up to the floor
+	# come with the very last roof slab
 	var last: Node3D = roof_groups[3]
-	part(last, Vector3(3, 4.4, 0.3), Kit.at(0, floor_y + 2.2, -depth / 2.0 - 0.3), DOOR)
-	part(last, Vector3(0.35, 0.35, 0.2), Kit.at(1.0, floor_y + 2.2, -depth / 2.0 - 0.5), WINDOW, {"solid": false})
+	var door := Node3D.new()
+	door.name = "Door"
+	last.add_child(door)
+	var hinge := Transform3D(Basis(Vector3.UP, deg_to_rad(100)), Vector3(1.6, floor_y + 2.7, -depth / 2.0 - 0.3))
+	part(door, Vector3(3, 5.4, 0.3), hinge * Kit.at(-1.5, 0, 0), DOOR, {"solid": false})
+	part(door, Vector3(0.35, 0.35, 0.2), hinge * Kit.at(-2.5, 0, -0.2), WINDOW, {"solid": false})
+	var ramp_run := 3.4
+	var ramp_tilt := atan2(floor_y, ramp_run)
+	part(door, Vector3(3.4, 0.3, Vector2(ramp_run, floor_y).length() + 0.2),
+		Kit.at(0, floor_y / 2.0 - 0.1, -depth / 2.0 - ramp_run / 2.0) * Kit.angles(-ramp_tilt, 0, 0), WOOD_DARK)
 	return wall_top + gable_height
 
 
@@ -511,7 +737,7 @@ func _make_tower(house: Node3D) -> float:
 	var leg_half := 3.8
 	var deck_y := 7.0
 	var room := 7.2
-	var room_h := 4.0
+	var room_h := 6.0 # tall enough to stand in
 
 	# 1. Legs (each with a diagonal brace)
 	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
@@ -554,10 +780,10 @@ func _make_tower(house: Node3D) -> float:
 		var w: Array = walls[i]
 		if i == 0:
 			# The front wall has a doorway in the middle
-			var side_w := (room - 2.4) / 2.0
+			var side_w := (room - 3.0) / 2.0
 			for side in [-1, 1]:
-				part(g, Vector3(side_w, room_h, 0.5), Kit.at(side * (1.2 + side_w / 2.0), wall_y, -room / 2.0), WOOD)
-			part(g, Vector3(2.4, 1.0, 0.5), Kit.at(0, floor_top + room_h - 0.5, -room / 2.0), WOOD)
+				part(g, Vector3(side_w, room_h, 0.5), Kit.at(side * (1.5 + side_w / 2.0), wall_y, -room / 2.0), WOOD)
+			part(g, Vector3(3.0, 0.4, 0.5), Kit.at(0, floor_top + room_h - 0.2, -room / 2.0), WOOD)
 		else:
 			part(g, w[0], Transform3D(Basis(), w[1]), WOOD if i % 2 == 0 else WOOD_LIGHT)
 	for side in [-1, 1]:
@@ -579,7 +805,7 @@ func _make_tower(house: Node3D) -> float:
 			var outward := ((a + b) / 2.0 - Vector3(0, roof_base, 0)).normalized()
 			kit.tri(a, b, peak, outward, ROOF if i % 2 == 0 else CREAM)
 			kit.tri(b, a, peak, -outward, WOOD_DARK) # the underside
-		kit.commit(g, "Roof")
+		_roof.append(kit.commit(g, "Roof"))
 	var flag := slot(house, 3, "Cloth")
 	part(flag, Vector3(0.25, 3.5, 0.25), Kit.at(0, peak.y + 1.5, 0), WOOD_DARK, {"solid": false})
 	part(flag, Vector3(0.1, 1.4, 2.2), Kit.at(0, peak.y + 2.5, -1.2), ROOF, {"solid": false})

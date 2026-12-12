@@ -111,6 +111,46 @@ const PARROT_SCARE_DISTANCE := 11.0
 const PARROT_TRIP_EVERY := 45.0
 const PARROT_GIFTS := ["Wood", "Wood", "Cloth", "Rope", "Glass"]
 
+# Furniture you make at the workbench (once a house stands) and carry into
+# the houses. The workbench takes turns: a tool, then a piece of furniture,
+# and so on. "size" is how big the finished piece is (loose or carried, it
+# shrinks to FURNITURE_CARRY_SCALE so it fits in your hands).
+static var FURNITURE := {
+	"Bed": {"display_name": "Bed", "needs": {"Wood": 2, "Cloth": 1}, "size": Vector3(2.4, 2.0, 4.4), "color": Color8(212, 95, 74)},
+	"Hammock": {"display_name": "Hammock", "needs": {"Rope": 1, "Cloth": 1}, "size": Vector3(2.0, 3.2, 5.0), "color": Color8(235, 225, 200)},
+	"Table": {"display_name": "Table", "needs": {"Wood": 2}, "size": Vector3(3.2, 2.4, 2.4), "color": Color8(176, 124, 78)},
+	"Chair": {"display_name": "Chair", "needs": {"Wood": 1}, "size": Vector3(1.6, 2.8, 1.6), "color": Color8(196, 148, 98)},
+	"Lamp": {"display_name": "Lamp", "needs": {"Glass": 1, "Wood": 1}, "size": Vector3(1.2, 3.6, 1.2), "color": Color8(255, 231, 168)},
+	"Chest": {"display_name": "Sea chest", "needs": {"Wood": 2, "Rope": 1}, "size": Vector3(2.6, 1.8, 1.8), "color": Color8(138, 92, 58)},
+	"Telescope": {"display_name": "Telescope", "needs": {"Glass": 1, "Wood": 1}, "size": Vector3(1.6, 3.4, 3.2), "color": Color8(240, 196, 80)},
+}
+const FURNITURE_CARRY_SCALE := 0.6
+
+# What goes into each house, in the order the workbench makes it.
+const HOUSE_FURNITURE := {
+	"SailTent": ["Hammock", "Chair", "Chest"],
+	"LogCabin": ["Bed", "Table", "Chair", "Lamp"],
+	"LookoutTower": ["Bed", "Telescope", "Chair"],
+}
+
+# A day on the island, in seconds. The crew get up in the morning, go out
+# (campfire, village square, workshop, beach, visiting), come home in the
+# evening and sleep at night (in a bed, once you brought one).
+const DAY_SECONDS := 300.0
+const NEW_DAY_TIME := 0.12 # where the clock starts on a new island
+
+
+## The part of the day for a clock time from 0 to 1.
+static func day_phase(t: float) -> String:
+	if t < 0.05:
+		return "morning"
+	if t < 0.62:
+		return "day"
+	if t < 0.8:
+		return "evening"
+	return "night"
+
+
 # Which house goes on which build site (Site1, Site2, Site3, in the order of
 # BUILD_SITES in island_builder.gd). Site1 is closest to the beach, so it gets
 # the quickest house.

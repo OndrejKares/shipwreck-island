@@ -7,6 +7,7 @@ extends RefCounted
 
 const Config = preload("res://scripts/config.gd")
 const Kit = preload("res://scripts/mesh_kit.gd")
+const Furniture = preload("res://scripts/furniture_models.gd")
 
 const WOOD := Color8(176, 124, 78)
 const WOOD_DARK := Color8(138, 92, 58)
@@ -22,7 +23,10 @@ const GHOST := Color(1.0, 0.957, 0.839)
 const NO := {"solid": false}
 
 
+## A tool, the parrot, or a piece of furniture (see furniture_models.gd).
 static func make(parent: Node3D, tool_name: String) -> Node3D:
+	if Config.FURNITURE.has(tool_name):
+		return Furniture.make(parent, tool_name)
 	var root := Node3D.new()
 	root.name = tool_name
 	parent.add_child(root)
@@ -44,6 +48,9 @@ static func make(parent: Node3D, tool_name: String) -> Node3D:
 
 ## How big a model is, so pictures can be scaled to fit (largest side).
 static func model_size(tool_name: String) -> float:
+	if Config.FURNITURE.has(tool_name):
+		var size: Vector3 = Config.FURNITURE[tool_name].size
+		return maxf(size.x, maxf(size.y, size.z))
 	match tool_name:
 		"Raft":
 			return 8.0
@@ -198,6 +205,9 @@ static func set_look(model: Node, look: String) -> void:
 			_:
 				mesh.material_override = mesh.get_meta("look")
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# Lamps only shine when they're real, not as a ghost or a shadow
+	for light in model.find_children("*", "OmniLight3D", true, false):
+		(light as OmniLight3D).visible = look == "normal"
 
 
 static func no_shadows(model: Node) -> void:

@@ -87,7 +87,8 @@ static func material(color: Color, glow := false, alpha := 1.0) -> StandardMater
 ##   size:  like Roblox. A cylinder lies along X (length = size.x), like in Roblox.
 ##   xform: where it goes (its center), relative to `parent`.
 ##   opts:  shape ("box", "cylinder", "ball"), solid (bool), shadow (bool),
-##          glow (bool), alpha (0..1), name (String)
+##          glow (bool), alpha (0..1), name (String),
+##          layer (physics layer when solid, WORLD_LAYER if not given)
 static func part(parent: Node, size: Vector3, xform: Transform3D, color: Color, opts := {}) -> MeshInstance3D:
 	var shape_name: String = opts.get("shape", "box")
 	var instance := MeshInstance3D.new()
@@ -137,7 +138,7 @@ static func part(parent: Node, size: Vector3, xform: Transform3D, color: Color, 
 
 	if opts.get("solid", true):
 		var body := StaticBody3D.new()
-		body.collision_layer = WORLD_LAYER
+		body.collision_layer = opts.get("layer", WORLD_LAYER)
 		body.collision_mask = 0
 		var shape := CollisionShape3D.new()
 		shape.shape = collision

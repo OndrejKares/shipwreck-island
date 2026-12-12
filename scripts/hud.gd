@@ -227,6 +227,8 @@ func set_carrying(materials: Array) -> void:
 	_carry_label.text = "Carrying: %s" % ", ".join(PackedStringArray(materials))
 	if not materials.is_empty() and Config.MATERIALS.has(materials[-1]):
 		_carry_swatch.color = Config.MATERIALS[materials[-1]].color
+	elif not materials.is_empty() and Config.FURNITURE.has(materials[-1]):
+		_carry_swatch.color = Config.FURNITURE[materials[-1]].color
 
 
 func set_houses(built: int, total: int) -> void:
