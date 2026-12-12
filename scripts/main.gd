@@ -1,9 +1,12 @@
 extends Node3D
 ## The main game script. It builds the island, loads the save, and runs the
-## game: taking the wreck apart, carrying things, building houses, and the crew.
+## game: taking the wreck apart, carrying things, building houses, the crew,
+## and the workshop's tools (wheelbarrow, hammer, magnet, fishing rod, raft)
+## and the parrot.
 ## (In the Roblox version this was spread over the server "services".)
 
 const Config = preload("res://scripts/config.gd")
+const Kit = preload("res://scripts/mesh_kit.gd")
 const IslandBuilder = preload("res://scripts/island_builder.gd")
 const Player = preload("res://scripts/player.gd")
 const Item = preload("res://scripts/item.gd")
@@ -11,6 +14,12 @@ const BuildSite = preload("res://scripts/build_site.gd")
 const Sailor = preload("res://scripts/sailor.gd")
 const Hud = preload("res://scripts/hud.gd")
 const SaveGame = preload("res://scripts/save_game.gd")
+const Workshop = preload("res://scripts/workshop.gd")
+const SeaLoot = preload("res://scripts/sea_loot.gd")
+const Parrot = preload("res://scripts/parrot.gd")
+const Raft = preload("res://scripts/raft.gd")
+const Sounds = preload("res://scripts/sounds.gd")
+const Tools = preload("res://scripts/tool_models.gd")
 
 var island: IslandBuilder
 var player: Player
@@ -18,7 +27,12 @@ var hud: Hud
 var items_root: Node3D
 var pieces := {} # wreck pieces still standing: id -> {id, name, material, amount, node, main}
 var removed_ids := {} # wreck pieces taken apart: id -> true
-var sites := {} # id -> BuildSite
+var sites := {} # id -> BuildSite (the houses and the workshop)
+var workbench: Workshop
+var sea_loot: SeaLoot
+var parrot: Parrot
+var raft: Raft
+var sounds: Sounds
 var crew: Array[Sailor] = []
 var saved_homes := {} # site id -> sailor name, from the save file
 
@@ -27,12 +41,19 @@ var _hold_key := ""
 var _need_release := false
 var _autosave_timer := 0.0
 var _starting_over := false
+var _magnet_busy := false
+var _fishing := false
 
 
 func _ready() -> void:
 	_setup_input()
 	get_tree().set_auto_accept_quit(false) # save before the window closes
 	var data := SaveGame.load_data()
+
+	sounds = Sounds.new()
+	sounds.name = "Sounds"
+	sounds.add_to_group("sounds")
+	add_child(sounds)
 
 	island = IslandBuilder.new()
 	island.build(self)
@@ -87,9 +108,35 @@ func _ready() -> void:
 		if saved.get("built", false) or site.is_complete():
 			_complete_site(site, true)
 
+	# The workshop: built like a house, then its workbench makes the tools
+	var tools_data: Dictionary = data.get("tools", {})
+	workbench = Workshop.new()
+	add_child(workbench)
+	workbench.setup(island.workshop_transform, IslandBuilder.BUILD_SITE_SIZE)
+	for tool_name in tools_data.get("crafted", []):
+		if Config.TOOLS.has(tool_name) and not workbench.crafted.has(tool_name):
+			workbench.crafted.append(tool_name)
+	var bench_delivered: Dictionary = tools_data.get("delivered", {})
+	for material in bench_delivered:
+		if Config.MATERIALS.has(material):
+			workbench.delivered[material] = int(bench_delivered[material])
+	workbench.parrot_caught = bool(data.get("parrot", false))
+	workbench.houses_done = _houses_built()
+	workbench.tool_given.connect(_on_tool_given)
+	var saved_workshop: Dictionary = saved_sites.get("Workshop", {})
+	var workshop_site := BuildSite.new()
+	add_child(workshop_site)
+	workshop_site.setup("Workshop", island.workshop_transform, IslandBuilder.BUILD_SITE_SIZE, "Workshop", saved_workshop.get("delivered", {}))
+	sites["Workshop"] = workshop_site
+	if saved_workshop.get("built", false) or workshop_site.is_complete():
+		_complete_site(workshop_site, true)
+	workbench.refresh()
+
 	# Items lying around (a little higher than saved, so they never start inside the ground)
 	for entry in data.get("items", []):
-		_spawn_item(entry.material, Vector3(entry.x, entry.y + 1.0, entry.z))
+		var loaded := _spawn_item(entry.material, Vector3(entry.x, entry.y + 1.0, entry.z))
+		if loaded:
+			loaded.keep_away_from_magnet = bool(entry.get("keep", false))
 	for refund in refunds:
 		var xform: Transform3D = refund[1]
 		var spot := xform * Vector3(randf_range(-5, 5), 2.0 + randf() * 2.0, -IslandBuilder.BUILD_SITE_SIZE.z / 2.0 - 3.0)
@@ -99,13 +146,27 @@ func _ready() -> void:
 	player.name = "Player"
 	player.spawn_transform = island.spawn_transform
 	add_child(player)
+	player.set_tools(workbench.crafted)
 
-	hud.set_carrying("")
+	# Things floating in the sea, the raft (once it's made) and the parrot
+	sea_loot = SeaLoot.new()
+	add_child(sea_loot)
+	sea_loot.washed_ashore.connect(_on_washed_ashore)
+	if workbench.crafted.has("Raft"):
+		_make_raft(false)
+	parrot = Parrot.new()
+	add_child(parrot)
+	parrot.setup(island.parrot_perches, player, workbench.parrot_caught)
+	parrot.gift.connect(_on_parrot_gift)
+
+	hud.set_carrying([])
 	_update_houses()
 	if data.is_empty():
 		hud.notify("Take the shipwreck apart and build houses for the crew!", 7.0)
 	elif old_save:
 		hud.notify("New: every house is different now, and the wreck has rope and glass!", 7.0)
+	elif int(data.get("version", 1)) < 3:
+		hud.notify("New: build the workshop by the camp, and make tools!", 7.0)
 	else:
 		hud.notify("Welcome back to Shipwreck Island!")
 
@@ -159,12 +220,13 @@ func _process(delta: float) -> void:
 
 	if Input.is_action_just_pressed("drop"):
 		_drop()
+	_run_magnet()
 
 	var pressed := Input.is_action_pressed("interact")
 	if not pressed:
 		_need_release = false
 
-	var target := _find_target()
+	var target := _find_target() if not player.riding else {}
 	if target.is_empty():
 		hud.hide_prompt()
 		_hold_time = 0.0
@@ -172,6 +234,7 @@ func _process(delta: float) -> void:
 	if target.key != _hold_key:
 		_hold_key = target.key
 		_hold_time = 0.0
+	var use := Input.is_action_just_pressed("interact")
 
 	match target.kind:
 		"piece":
@@ -191,56 +254,126 @@ func _process(delta: float) -> void:
 		"item":
 			var item: Item = target.item
 			hud.show_prompt("E   Pick up %s" % item.material_name, -1.0)
-			if Input.is_action_just_pressed("interact"):
+			if use:
 				_pick_up(item)
 		"site":
 			var site: BuildSite = target.site
-			var carrying := player.carried_material()
-			if carrying != "" and site.still_needs(carrying) > 0:
-				hud.show_prompt("E   Add %s to the %s" % [carrying, site.recipe.display_name.to_lower()], -1.0)
+			var wanted := _first_wanted(site)
+			if wanted != "":
+				hud.show_prompt("E   Add %s to the %s" % [wanted, site.recipe.display_name.to_lower()], -1.0)
 			else:
 				hud.show_prompt("%s needs:  %s" % [site.recipe.display_name, _needs_text(site)], -1.0)
-			if Input.is_action_just_pressed("interact"):
+			if use:
 				_deliver(site)
+		"bench":
+			var wanted := _first_wanted(workbench)
+			var making := workbench.current_tool()
+			if wanted != "":
+				hud.show_prompt("E   Add %s to the %s" % [wanted, Config.TOOLS[making].display_name.to_lower()], -1.0)
+			elif workbench.busy:
+				hud.hide_prompt()
+			elif making != "":
+				hud.show_prompt("%s needs:  %s" % [Config.TOOLS[making].display_name, _needs_text(workbench)], -1.0)
+			elif workbench.next_tool() != "":
+				var houses := int(Config.TOOLS[workbench.next_tool()].houses)
+				hud.show_prompt("Build %d %s for the next tool" % [houses, "house" if houses == 1 else "houses"], -1.0)
+			else:
+				hud.show_prompt("You made all the tools!", -1.0)
+			if use and wanted != "":
+				_deliver(workbench)
+		"float":
+			hud.show_prompt("E   Fish it out", -1.0)
+			if use:
+				_fish(target.float)
+		"raft":
+			hud.show_prompt("E   Sail home" if raft.at_island else "E   Sail to the little island", -1.0)
+			if use:
+				hud.hide_prompt()
+				raft.sail(player)
+		"parrot":
+			hud.show_prompt("E   Catch the parrot", -1.0)
+			if use:
+				_catch_parrot()
 
 
-## The closest thing the player can use. When carrying something, a build site wins.
+## The closest thing the player can use. A build site or the workbench that
+## wants something you carry wins.
 func _find_target() -> Dictionary:
 	var center := player.global_position + Vector3(0, 2.7, 0)
-	var best := {}
-	var best_distance := INF
+	var candidates := [] # [distance, target]
 
-	if player.carried_material() != "":
+	if not player.carried.is_empty():
 		for site in sites.values():
 			var d := center.distance_to(site.prompt_position())
-			if not site.built and d <= Config.BUILD_DISTANCE and d < best_distance:
-				best = {"kind": "site", "site": site, "key": site.site_id}
-				best_distance = d
-		if not best.is_empty():
-			return best
+			if not site.built and d <= Config.BUILD_DISTANCE and _first_wanted(site) != "":
+				candidates.append([d, {"kind": "site", "site": site, "key": site.site_id}])
+		var bench_d := center.distance_to(workbench.prompt_position())
+		if workbench.built and bench_d <= Config.BUILD_DISTANCE and _first_wanted(workbench) != "":
+			candidates.append([bench_d, {"kind": "bench", "key": "bench"}])
+		if not candidates.is_empty():
+			return _closest(candidates)
+
+	if raft and not raft.sailing:
+		var d := minf(center.distance_to(raft.boarding_spot()), center.distance_to(raft.global_position))
+		if d <= 9.0:
+			return {"kind": "raft", "key": "raft"}
+	if parrot and parrot.catchable():
+		var d := center.distance_to(parrot.global_position)
+		if d <= 9.0:
+			return {"kind": "parrot", "key": "parrot"}
 
 	for child in items_root.get_children():
 		var item := child as Item
-		if item == null or item.is_queued_for_deletion():
+		if item == null or item.is_queued_for_deletion() or item.freeze:
 			continue
 		var d := center.distance_to(item.global_position)
-		if d <= Config.PICKUP_DISTANCE and d < best_distance:
-			best = {"kind": "item", "item": item, "key": "item%d" % item.get_instance_id()}
-			best_distance = d
+		if d <= Config.PICKUP_DISTANCE:
+			candidates.append([d, {"kind": "item", "item": item, "key": "item%d" % item.get_instance_id()}])
 
 	for entry in pieces.values():
 		var main: Node3D = entry.main
 		var d := center.distance_to(main.global_position)
-		if d <= Config.DISMANTLE_DISTANCE and d < best_distance:
-			best = {"kind": "piece", "entry": entry, "key": entry.id}
-			best_distance = d
+		if d <= Config.DISMANTLE_DISTANCE:
+			candidates.append([d, {"kind": "piece", "entry": entry, "key": entry.id}])
 
 	for site in sites.values():
 		var d := center.distance_to(site.prompt_position())
-		if not site.built and d <= Config.BUILD_DISTANCE and d < best_distance:
-			best = {"kind": "site", "site": site, "key": site.site_id}
-			best_distance = d
-	return best
+		if not site.built and d <= Config.BUILD_DISTANCE:
+			candidates.append([d, {"kind": "site", "site": site, "key": site.site_id}])
+	if workbench.built:
+		var d := center.distance_to(workbench.prompt_position())
+		if d <= Config.BUILD_DISTANCE:
+			candidates.append([d, {"kind": "bench", "key": "bench"}])
+
+	if not candidates.is_empty():
+		return _closest(candidates)
+	if _has_tool("FishingRod") and not _fishing:
+		var f := sea_loot.nearest(player.global_position, Config.FISHING_RANGE)
+		if not f.is_empty():
+			return {"kind": "float", "float": f, "key": "float"}
+	return {}
+
+
+## The target with the smallest distance from a list of [distance, target].
+static func _closest(candidates: Array) -> Dictionary:
+	var best: Array = candidates[0]
+	for c in candidates:
+		if c[0] < best[0]:
+			best = c
+	return best[1]
+
+
+func _has_tool(tool_name: String) -> bool:
+	return workbench.crafted.has(tool_name)
+
+
+## The first thing you carry (from the top) that a site or the workbench wants now.
+func _first_wanted(target) -> String:
+	var carried := player.carried_materials()
+	for i in range(carried.size() - 1, -1, -1):
+		if target.still_needs(carried[i]) > 0:
+			return carried[i]
+	return ""
 
 
 # Taking the wreck apart -----------------------------------------------------------
@@ -262,71 +395,220 @@ func _dismantle(entry: Dictionary) -> void:
 	tween.tween_property(node, "scale", Vector3(0.05, 0.05, 0.05), 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
 	tween.tween_callback(node.queue_free)
 	tween.tween_callback(drop_items)
+	sounds.play("pop", 0.7)
 
 
-func _spawn_item(material: String, position_: Vector3) -> void:
+func _spawn_item(material: String, position_: Vector3) -> Item:
 	if not Config.MATERIALS.has(material):
 		push_warning("Unknown material: %s" % material)
-		return
+		return null
 	var item := Item.new()
 	item.setup(material, position_)
 	items_root.add_child(item)
+	return item
+
+
+## Things that drifted to the beach break open there.
+func _on_washed_ashore(contents: Array, where: Vector3) -> void:
+	var ground := island.surface_height(where.x, where.z)
+	for i in contents.size():
+		_spawn_item(contents[i], Vector3(where.x + i * 2.0 - 1.0, ground + 2.0 + i, where.z))
 
 
 # Carrying ------------------------------------------------------------------------------
 
 func _pick_up(item: Item) -> void:
-	if player.carried != null:
-		hud.notify("Your hands are full. Bring it to a build site, or press G to drop it.")
+	if not player.can_carry_more():
+		if _has_tool("Wheelbarrow"):
+			hud.notify("Your wheelbarrow is full. Bring it to a build site, or press G to drop one.")
+		else:
+			hud.notify("Your hands are full. Bring it to a build site, or press G to drop it.")
 		return
 	player.pick_up(item)
-	hud.set_carrying(item.material_name)
+	sounds.play("pop")
+	hud.set_carrying(player.carried_materials())
 
 
 func _drop() -> void:
-	if player.carried == null:
+	if player.carried.is_empty():
 		return
 	player.drop(items_root)
-	hud.set_carrying("")
+	hud.set_carrying(player.carried_materials())
+
+
+## The magnet: loose things nearby fly into your hands (or the wheelbarrow),
+## one after another, while there's room. Things you put down yourself stay put.
+func _run_magnet() -> void:
+	if _magnet_busy or not _has_tool("Magnet") or player.riding or not player.can_carry_more():
+		return
+	var best: Item = null
+	var best_d := Config.MAGNET_RANGE
+	for child in items_root.get_children():
+		var item := child as Item
+		if item == null or item.is_queued_for_deletion() or item.freeze or item.keep_away_from_magnet:
+			continue
+		var d := player.global_position.distance_to(item.global_position)
+		if d < best_d:
+			best = item
+			best_d = d
+	if best == null:
+		return
+	_magnet_busy = true
+	best.freeze = true
+	best.collision_layer = 0
+	best.collision_mask = 0
+	sounds.play("zip")
+	var start := best.global_position
+	var tween := create_tween()
+	tween.tween_method(func(t: float) -> void:
+		if is_instance_valid(best):
+			best.global_position = start.lerp(player.carry_target(), t * t), 0.0, 1.0, 0.45)
+	await tween.finished
+	_magnet_busy = false
+	if not is_instance_valid(best):
+		return
+	if player.can_carry_more() and not player.riding:
+		player.pick_up(best)
+		hud.set_carrying(player.carried_materials())
+	else:
+		best.collision_layer = Item.ITEM_LAYER
+		best.collision_mask = Kit.WORLD_LAYER | Item.ITEM_LAYER | Kit.WALL_LAYER
+		best.freeze = false
+
+
+## The fishing rod: a line flies out to a floating barrel or crate, and it's
+## reeled in to the beach where it breaks open.
+func _fish(f: Dictionary) -> void:
+	_fishing = true
+	player.swing_hammer()
+	sounds.play("splash")
+	var line := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.08, 0.08, 1)
+	line.mesh = mesh
+	line.material_override = Kit.material(Color8(241, 230, 204))
+	add_child(line)
+	var node: Node3D = f.node
+	var update_line := func() -> void:
+		if not is_instance_valid(node) or not is_instance_valid(line):
+			return
+		var a := player.global_position + Vector3(0, 5.5, 0)
+		var b := node.global_position
+		line.global_transform = Transform3D(Basis.looking_at(b - a, Vector3.UP).scaled(Vector3(1, 1, a.distance_to(b))), (a + b) / 2.0)
+	var follow := func() -> void: update_line.call()
+	get_tree().process_frame.connect(follow)
+	var forward := -player.model.global_transform.basis.z
+	var land := player.global_position + forward * 4.0
+	sea_loot.reel_in(f, land, func(contents: Array) -> void:
+		get_tree().process_frame.disconnect(follow)
+		line.queue_free()
+		sounds.play("pop")
+		for i in contents.size():
+			_spawn_item(contents[i], land + Vector3(i * 2.0 - 1.0, 2.0 + i, 0))
+		_fishing = false)
 
 
 # Building ------------------------------------------------------------------------------
 
-func _deliver(site: BuildSite) -> void:
-	if site.built:
+## Hands over everything you carry that the site (or the workbench) wants now.
+## With the hammer every thing counts twice.
+func _deliver(target) -> void:
+	if target is BuildSite and target.built:
 		return
-	var material := player.carried_material()
-	if material == "":
+	if player.carried.is_empty():
 		hud.notify("Bring materials from the wreck to build this.")
 		return
-	if not site.needs_material(material):
-		hud.notify("The %s doesn't use %s. It needs %s." % [site.recipe.display_name.to_lower(), material, _needs_text(site)])
+	if _first_wanted(target) == "":
+		var material := player.carried_material()
+		var label: String = target.recipe.display_name.to_lower() if target is BuildSite else "workbench"
+		if target is BuildSite and not target.needs_material(material):
+			hud.notify("The %s doesn't use %s. It needs %s." % [label, material, _needs_text(target)])
+		else:
+			hud.notify("Not yet! First the %s needs %s." % [label, _needs_text(target)])
 		return
-	if site.still_needs(material) <= 0:
-		hud.notify("Not yet! First the %s needs %s." % [site.recipe.display_name.to_lower(), _needs_text(site)])
-		return
 
-	var stage_before := site.current_stage()
-	player.take_carried()
-	hud.set_carrying("")
-	site.add_material(material)
-	if site.is_complete():
-		_complete_site(site, false)
-		_save()
-	elif site.current_stage() != stage_before:
-		hud.notify("Well done! Next: %s" % site.current_stage_name().to_lower(), 4.0)
+	var count := Config.HAMMER_COUNTS if _has_tool("Hammer") else 1
+	var stage_before: int = target.current_stage() if target is BuildSite else 0
+	var finished_tool := false
+	var given := 0
+	while true:
+		var material := _first_wanted(target)
+		if material == "":
+			break
+		player.take_carried(material)
+		given += 1
+		if target is BuildSite:
+			target.add_material(material, count)
+			if target.is_complete():
+				break
+		else:
+			if target.add_material(material, count):
+				finished_tool = true
+				break
+	hud.set_carrying(player.carried_materials())
+
+	if count > 1:
+		_bonk(target.prompt_position() + Vector3(0, 4.0, 0), given)
+	else:
+		sounds.play("thunk")
+
+	if target is BuildSite:
+		if target.is_complete():
+			_complete_site(target, false)
+			_save()
+		elif target.current_stage() != stage_before:
+			hud.notify("Well done! Next: %s" % target.current_stage_name().to_lower(), 4.0)
+	elif finished_tool:
+		var fly_to: Node3D = player
+		if workbench.current_tool() == "Raft":
+			fly_to = Node3D.new()
+			add_child(fly_to)
+			fly_to.global_position = island.raft_home.origin
+			get_tree().create_timer(6.0).timeout.connect(fly_to.queue_free)
+		workbench.finish(fly_to, sounds)
 
 
-## "3 Wood, 2 Glass": what a site's current step still wants.
-func _needs_text(site: BuildSite) -> String:
+## The hammer: a big hammer pops up and bonks the build, once per thing.
+func _bonk(at: Vector3, times: int) -> void:
+	player.swing_hammer()
+	var hammer := Tools.make(self, "Hammer")
+	Tools.no_shadows(hammer)
+	hammer.global_position = at
+	hammer.look_at(player.global_position * Vector3(1, 0, 1) + Vector3(0, at.y, 0), Vector3.UP)
+	hammer.scale = Vector3(1.4, 1.4, 1.4)
+	var tween := create_tween()
+	for i in clampi(times, 1, 3):
+		tween.tween_property(hammer, "rotation:x", 0.9, 0.12)
+		tween.tween_callback(func() -> void: sounds.play("bonk", randf_range(0.9, 1.1)))
+		tween.tween_property(hammer, "rotation:x", -0.5, 0.14)
+	tween.tween_property(hammer, "scale", Vector3(0.05, 0.05, 0.05), 0.2)
+	tween.tween_callback(hammer.queue_free)
+
+
+## "3 Wood, 2 Glass": what a site or the workbench still wants.
+func _needs_text(target) -> String:
 	var parts := PackedStringArray()
-	for material in site.wanted_now():
-		parts.append("%d %s" % [site.still_needs(material), material])
+	for material in target.wanted_now():
+		parts.append("%d %s" % [target.still_needs(material), material])
 	return ", ".join(parts)
 
 
 func _complete_site(site: BuildSite, from_save: bool) -> void:
 	site.complete(from_save)
+	if not site.is_house():
+		# The workshop: no one moves in, its workbench starts making tools
+		if workbench:
+			workbench.built = true
+			workbench.refresh()
+		if not from_save:
+			sounds.play("jingle")
+			if workbench.current_tool() != "":
+				hud.notify("The workshop is ready! Bring things to the workbench to make tools.", 6.0)
+			else:
+				hud.notify("The workshop is ready! Build a house to unlock the first tools.", 6.0)
+		return
+
+	var unlocked_before := workbench.current_tool() if workbench else ""
 	_update_houses()
 
 	# Prefer the sailor who lived here in the save, otherwise the first one without a home
@@ -355,15 +637,83 @@ func _complete_site(site: BuildSite, from_save: bool) -> void:
 		if absf(local.x) < site.size.x / 2.0 + 1.5 and absf(local.z) < site.size.z / 2.0 + 1.5:
 			player.global_position = stand + (away - stand).normalized() * 5.0 + Vector3(0, 1, 0)
 		member.walk_to(stand, away)
+		sounds.play("jingle")
 		hud.notify("Hooray! %s is moving into the new house!" % member.sailor_name, 5.0)
+		if workbench and workbench.current_tool() != "" and workbench.current_tool() != unlocked_before:
+			get_tree().create_timer(5.5).timeout.connect(func() -> void:
+				if workbench.built:
+					hud.notify("New tools to make at the workshop!", 5.0)
+				else:
+					hud.notify("New tools! Build the workshop by the camp to make them.", 6.0))
+
+
+func _houses_built() -> int:
+	var built := 0
+	for site in sites.values():
+		if site.built and site.is_house():
+			built += 1
+	return built
 
 
 func _update_houses() -> void:
-	var built := 0
+	var total := 0
 	for site in sites.values():
-		if site.built:
-			built += 1
-	hud.set_houses(built, sites.size())
+		if site.is_house():
+			total += 1
+	hud.set_houses(_houses_built(), total)
+	if workbench:
+		workbench.houses_done = _houses_built()
+		workbench.refresh()
+		hud.set_tools(workbench.crafted.size() + (1 if workbench.parrot_caught else 0), Config.TOOL_ORDER.size() + 1)
+
+
+# Tools, the raft and the parrot -------------------------------------------------------
+
+func _on_tool_given(tool_name: String) -> void:
+	player.set_tools(workbench.crafted)
+	hud.set_carrying(player.carried_materials())
+	sounds.play("pop", 1.3)
+	_update_houses()
+	match tool_name:
+		"Wheelbarrow":
+			hud.notify("A wheelbarrow! Now you can carry 3 things at once.", 6.0)
+		"Hammer":
+			hud.notify("A hammer! Every thing you bring counts twice now.", 6.0)
+		"Magnet":
+			hud.notify("A magnet! Loose things fly to you by themselves.", 6.0)
+		"FishingRod":
+			hud.notify("A fishing rod! Go to the beach and fish out the floating barrels.", 6.0)
+		"Raft":
+			_make_raft(true)
+			hud.notify("A raft! It waits at the end of the pier. Sail to the little island!", 7.0)
+	_save()
+
+
+func _make_raft(is_new: bool) -> void:
+	raft = Raft.new()
+	add_child(raft)
+	raft.setup(island.raft_home, island.raft_away, island.pier_stand, island.isle_stand)
+	raft.arrived.connect(func(at_island: bool) -> void:
+		if at_island and not parrot.caught:
+			hud.notify("Look, a parrot! Can you catch it?", 5.0))
+	if is_new:
+		raft.show_arrow()
+
+
+func _catch_parrot() -> void:
+	parrot.catch()
+	workbench.parrot_caught = true
+	workbench.refresh()
+	_update_houses()
+	sounds.play("jingle")
+	hud.notify("You caught the parrot! Now it's your friend, and it will bring you things.", 7.0)
+	_save()
+
+
+func _on_parrot_gift(material: String, where: Vector3) -> void:
+	var item := _spawn_item(material, where)
+	if item:
+		sounds.play("pop", 1.2)
 
 
 # Saving -------------------------------------------------------------------------------
@@ -372,15 +722,19 @@ func _save() -> void:
 	if _starting_over or player == null:
 		return
 	var items := []
-	var add_item := func(material: String, p: Vector3) -> void:
-		items.append({"material": material, "x": snappedf(p.x, 0.1), "y": snappedf(p.y, 0.1), "z": snappedf(p.z, 0.1)})
+	var add_item := func(material: String, p: Vector3, keep: bool) -> void:
+		var entry := {"material": material, "x": snappedf(p.x, 0.1), "y": snappedf(p.y, 0.1), "z": snappedf(p.z, 0.1)}
+		if keep:
+			entry["keep"] = true
+		items.append(entry)
 	for child in items_root.get_children():
 		var item := child as Item
 		if item and not item.is_queued_for_deletion():
-			add_item.call(item.material_name, item.global_position)
-	if player.carried != null:
-		# Whatever you're holding is put down where you stand
-		add_item.call(player.carried_material(), player.global_position + Vector3(0, 2, 0))
+			add_item.call(item.material_name, item.global_position, item.keep_away_from_magnet)
+	# Whatever you're carrying is put down where you stand (on the beach, when on the raft)
+	var put_down := player.global_position if not player.riding else island.pier_stand
+	for i in player.carried.size():
+		add_item.call(player.carried[i].material_name, put_down + Vector3(i * 1.5, 2, 0), false)
 
 	var site_data := {}
 	for site in sites.values():
@@ -395,6 +749,8 @@ func _save() -> void:
 		"sites": site_data,
 		"crew": homes,
 		"items": items,
+		"tools": {"crafted": workbench.crafted_for_save(), "delivered": workbench.delivered},
+		"parrot": parrot.caught,
 	})
 
 

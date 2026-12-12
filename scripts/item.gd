@@ -8,6 +8,7 @@ const ITEM_LAYER := 4
 
 var material_name := ""
 var safe_position := Vector3.ZERO # where to put it back if it ever falls out of the world
+var keep_away_from_magnet := false # true when the player put it down on purpose
 
 
 func setup(material: String, position_: Vector3) -> void:
@@ -25,7 +26,7 @@ func setup(material: String, position_: Vector3) -> void:
 	make_model(self, material)
 
 	collision_layer = ITEM_LAYER
-	collision_mask = Kit.WORLD_LAYER | ITEM_LAYER
+	collision_mask = Kit.WORLD_LAYER | ITEM_LAYER | Kit.WALL_LAYER
 	mass = 1.0
 	# A small random turn so a pile of items doesn't look like a stack of clones
 	transform = Transform3D(Basis(Vector3.UP, randf() * TAU), position_)

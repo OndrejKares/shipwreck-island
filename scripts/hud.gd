@@ -21,6 +21,8 @@ var _message_panel: PanelContainer
 var _message_label: Label
 var _message_count := 0
 var _houses_label: Label
+var _houses_text := ""
+var _tools_text := ""
 var _help_label: Label
 var _menu: Control
 var _new_button: Button
@@ -219,15 +221,22 @@ func hide_prompt() -> void:
 	_prompt_panel.visible = false
 
 
-func set_carrying(material: String) -> void:
-	_carry_panel.visible = material != ""
-	_carry_label.text = "Carrying: %s" % material
-	if Config.MATERIALS.has(material):
-		_carry_swatch.color = Config.MATERIALS[material].color
+## materials: what you carry, the top one last.
+func set_carrying(materials: Array) -> void:
+	_carry_panel.visible = not materials.is_empty()
+	_carry_label.text = "Carrying: %s" % ", ".join(PackedStringArray(materials))
+	if not materials.is_empty() and Config.MATERIALS.has(materials[-1]):
+		_carry_swatch.color = Config.MATERIALS[materials[-1]].color
 
 
 func set_houses(built: int, total: int) -> void:
-	_houses_label.text = "Houses  %d / %d" % [built, total]
+	_houses_text = "Houses  %d / %d" % [built, total]
+	_houses_label.text = _houses_text + _tools_text
+
+
+func set_tools(have: int, total: int) -> void:
+	_tools_text = "\nTools  %d / %d" % [have, total]
+	_houses_label.text = _houses_text + _tools_text
 
 
 ## A short message at the top of the screen for a few seconds.

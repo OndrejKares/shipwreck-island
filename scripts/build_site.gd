@@ -44,13 +44,14 @@ var _building_stage := 0 # used by the house shapes below
 
 
 ## xform: the center of the outline slab.
+## recipe_key: a house from RECIPES in config.gd, or "Workshop".
 func setup(id: String, xform: Transform3D, slab_size: Vector3, recipe_key: String, saved_delivered: Dictionary) -> void:
 	site_id = id
 	name = id
 	transform = xform
 	size = slab_size
 	recipe_name = recipe_key
-	recipe = Config.RECIPES[recipe_key]
+	recipe = Config.WORKSHOP_RECIPE if recipe_key == "Workshop" else Config.RECIPES[recipe_key]
 	for material in saved_delivered:
 		if Config.MATERIALS.has(material):
 			delivered[material] = mini(int(saved_delivered[material]), total_needs(material))
@@ -153,8 +154,15 @@ func needs_material(material: String) -> bool:
 	return total_needs(material) > 0
 
 
-func add_material(material: String) -> void:
-	delivered[material] = int(delivered.get(material, 0)) + 1
+## A house, where a sailor moves in (the workshop is not).
+func is_house() -> bool:
+	return recipe_name != "Workshop"
+
+
+## Adds one thing you brought. count: how much it counts (2 with the hammer),
+## never more than the current step still wants.
+func add_material(material: String, count := 1) -> void:
+	delivered[material] = int(delivered.get(material, 0)) + mini(count, still_needs(material))
 	_update(false)
 
 
@@ -310,6 +318,8 @@ func _make_house(solid: bool) -> Node3D:
 			_height = _make_tent(house)
 		"tower":
 			_height = _make_tower(house)
+		"workshop":
+			_height = _make_workshop(house)
 		_:
 			_height = _make_cabin(house)
 
@@ -574,6 +584,52 @@ func _make_tower(house: Node3D) -> float:
 	part(flag, Vector3(0.25, 3.5, 0.25), Kit.at(0, peak.y + 1.5, 0), WOOD_DARK, {"solid": false})
 	part(flag, Vector3(0.1, 1.4, 2.2), Kit.at(0, peak.y + 2.5, -1.2), ROOF, {"solid": false})
 	return peak.y + 3.0
+
+
+## Workshop: a workbench, four posts, then a roof tied on with rope and a sign
+## with a hammer on it. The tools are made on the workbench (see workshop.gd).
+func _make_workshop(house: Node3D) -> float:
+	var bench_y := 3.4
+	var post_x := size.x / 2.0 - 0.8
+	var post_z := size.z / 2.0 - 0.8
+	var post_h := 8.5
+
+	# 1. Workbench: two pairs of legs, then the thick top with a vise
+	for side in [-1, 1]:
+		var g := slot(house, 0, "Wood")
+		for z in [-1.2, 1.2]:
+			part(g, Vector3(0.6, bench_y, 0.6), Kit.at(side * 3.4, bench_y / 2.0, z), WOOD_DARK)
+		part(g, Vector3(0.4, 0.4, 2.6), Kit.at(side * 3.4, 1.0, 0), WOOD_DARK)
+	var top := slot(house, 0, "Wood")
+	part(top, Vector3(8.4, 0.6, 3.4), Kit.at(0, bench_y + 0.3, 0), WOOD_LIGHT)
+	part(top, Vector3(7.4, 0.3, 2.8), Kit.at(0, 1.0, 0), WOOD, {"solid": false}) # shelf
+	part(top, Vector3(0.9, 0.9, 0.9), Kit.at(3.6, bench_y + 0.9, -1.4), Config.MATERIALS.Glass.color.darkened(0.5)) # vise
+
+	# 2. Posts: the front pair, then the back pair with beams along the top
+	for z in [-post_z, post_z]:
+		var g := slot(house, 1, "Wood")
+		for x in [-post_x, post_x]:
+			part(g, Vector3(0.8, post_h, 0.8), Kit.at(x, post_h / 2.0, z), WOOD_DARK)
+		part(g, Vector3(post_x * 2.0 + 0.8, 0.6, 0.6), Kit.at(0, post_h - 0.3, z), WOOD)
+
+	# 3. Roof: two slabs, then rope tied round the post tops, and a sign
+	var rise := 2.4
+	var slab := Vector2(post_x + 1.2, rise).length()
+	var tilt := atan2(rise, post_x + 1.2)
+	for side in [-1, 1]:
+		var g := slot(house, 2, "Wood")
+		var xf := Kit.at(side * (post_x + 1.2) / 2.0, post_h + rise / 2.0, 0) * Kit.angles(0, 0, -side * tilt)
+		part(g, Vector3(slab, 0.5, post_z * 2.0 + 2.0), xf, ROOF)
+		part(g, Vector3(slab * 0.3, 0.52, post_z * 2.0 + 2.02), xf, CREAM, {"solid": false})
+	var ropes := slot(house, 2, "Rope")
+	for x in [-post_x, post_x]:
+		for z in [-post_z, post_z]:
+			part(ropes, Vector3(1.0, 0.8, 1.0), Kit.at(x, post_h - 0.4, z), Config.MATERIALS.Rope.color, {"solid": false})
+	# The sign: a hammer picture under the front beam
+	part(ropes, Vector3(3.2, 1.5, 0.3), Kit.at(0, post_h - 1.4, -post_z - 0.2), CREAM, {"solid": false})
+	part(ropes, Vector3(0.25, 1.2, 0.1), Kit.at(0.1, post_h - 1.5, -post_z - 0.4) * Kit.angles(0, 0, 0.6), WOOD_DARK, {"solid": false})
+	part(ropes, Vector3(0.8, 0.4, 0.12), Kit.at(-0.25, post_h - 1.05, -post_z - 0.42) * Kit.angles(0, 0, 0.6), Color8(92, 100, 108), {"solid": false})
+	return post_h + rise
 
 
 ## The parts of [from, to] left after cutting out the gaps ([a, b] pairs).

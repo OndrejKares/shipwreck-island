@@ -35,6 +35,12 @@ const OLD_HUT := {"x": -165.0, "z": -80.0}
 # Build sites. Their door side faces the village square.
 const BUILD_SITE_SIZE := Vector3(14, 1, 12)
 const BUILD_SITES := [[-12, 55], [52, 38], [28, -16]]
+const WORKSHOP_SITE := [-58, 122] # near the camp; its front faces the path
+
+# An old wooden pier on the beach, where the raft waits
+const PIER := {"x": -78.0}
+# The little island out at sea (reached with the raft)
+const ISLE := {"x": -40.0, "z": 335.0, "radius": 38.0, "height": 3.0}
 
 const TREE_COUNT := 40
 const ROCK_COUNT := 18
@@ -90,6 +96,13 @@ var spawn_transform: Transform3D
 var crew_start: Vector3
 var camp_center: Vector3
 var site_transforms: Array = [] # Transform3D of each build site's slab center
+var workshop_transform: Transform3D
+var raft_home: Transform3D # where the raft waits at the pier (it faces the little island)
+var raft_away: Transform3D # where it waits at the little island's dock
+var pier_stand: Vector3 # where you stand on the pier when you come back
+var isle_stand: Vector3 # where you stand on the little island's dock when you arrive
+var parrot_perches: Array = [] # Vector3 spots on the little island's palm trees
+var isle_center: Vector3
 var wreck_pieces: Array = [] # {id, name, material, amount, node, main}
 
 
@@ -259,6 +272,7 @@ func build(root: Node3D) -> void:
 	var site_zones := []
 	for site in BUILD_SITES:
 		site_zones.append(_add_flat_zone(site[0], site[1], 12))
+	var workshop_zone := _add_flat_zone(WORKSHOP_SITE[0], WORKSHOP_SITE[1], 12)
 	_add_flat_zone(PLAZA.x, PLAZA.z, PLAZA.radius)
 
 	var island := Node3D.new()
@@ -275,7 +289,11 @@ func build(root: Node3D) -> void:
 	_build_camp(island, camp_zone)
 	_build_spawn(spawn_zone)
 	_build_sites(site_zones)
+	var workshop_position := Vector3(workshop_zone.x, workshop_zone.height + BUILD_SITE_SIZE.y / 2.0, workshop_zone.z)
+	workshop_transform = Kit.look_at(workshop_position, Vector3(-22, workshop_position.y, 135))
 	_build_wreck(island, wreck_zone)
+	_build_pier(island)
+	_build_isle(island)
 
 
 func _build_ground(parent: Node3D) -> void:
@@ -518,14 +536,14 @@ func _build_walls(parent: Node3D) -> void:
 	walls.name = "Walls"
 	parent.add_child(walls)
 	var d := WALL_DISTANCE
-	Kit.solid_box(walls, Vector3(2, 400, d * 2), Vector3(d, 150, 0))
-	Kit.solid_box(walls, Vector3(2, 400, d * 2), Vector3(-d, 150, 0))
-	Kit.solid_box(walls, Vector3(d * 2, 400, 2), Vector3(0, 150, -d))
+	Kit.solid_box(walls, Vector3(2, 400, d * 2), Vector3(d, 150, 0), Kit.WALL_LAYER)
+	Kit.solid_box(walls, Vector3(2, 400, d * 2), Vector3(-d, 150, 0), Kit.WALL_LAYER)
+	Kit.solid_box(walls, Vector3(d * 2, 400, 2), Vector3(0, 150, -d), Kit.WALL_LAYER)
 	# On the sea side the wall follows the shore, so you can wade in but not wander off
 	var x := -d
 	while x <= d - 40.0:
 		var middle := x + 20.0
-		Kit.solid_box(walls, Vector3(42, 400, 14), Vector3(middle, 150, _coast_z(middle) + 14.0))
+		Kit.solid_box(walls, Vector3(42, 400, 14), Vector3(middle, 150, _coast_z(middle) + 14.0), Kit.WALL_LAYER)
 		x += 40.0
 
 
@@ -807,6 +825,245 @@ func _build_wreck_extras(base: Transform3D, piece: Callable, set_main: Callable,
 	part.call(flag, Vector3(0.35, 7, 0.35), flag_cf * Kit.at(0, 3.5, 0), COLORS.WoodDark)
 	set_main.call("Flag", part.call(flag, Vector3(0.15, 2.4, 3.4), flag_cf * Kit.at(0, 5.8, -1.8), COLORS.Flag))
 	part.call(flag, Vector3(0.17, 0.6, 3.4), flag_cf * Kit.at(0, 5.8, -1.8), COLORS.Cloth)
+
+
+# The pier and the little island ---------------------------------------------
+
+## The shore's z at x (where the beach meets the sea). Used by the floating things.
+static func coast_z(x: float) -> float:
+	return _coast_z(x)
+
+
+func _build_pier(parent: Node3D) -> void:
+	var pier := Node3D.new()
+	pier.name = "Pier"
+	parent.add_child(pier)
+	var x: float = PIER.x
+	var shore := _coast_z(x)
+	var start := shore - 10.0
+	var end := shore + 5.0
+	var deck_y := WATER_LEVEL + 1.4
+	var length := end - start
+	# Planks across, on two long beams, standing on posts
+	var z := start
+	var i := 0
+	while z < end:
+		Kit.part(pier, Vector3(6, 0.4, 1.3), Kit.at(x, deck_y, z + 0.7), COLORS.WoodLight if i % 2 == 0 else COLORS.Wood)
+		z += 1.5
+		i += 1
+	for side in [-1, 1]:
+		Kit.part(pier, Vector3(0.6, 0.5, length), Kit.at(x + side * 2.6, deck_y - 0.4, start + length / 2.0), COLORS.WoodDark, {"solid": false})
+		for pz in [start + 2.0, start + length / 2.0, end - 0.5]:
+			Kit.part(pier, Vector3(0.8, 6, 0.8), Kit.at(x + side * 2.6, deck_y - 2.5, pz), COLORS.WoodDark)
+		Kit.part(pier, Vector3(0.8, 1.6, 0.8), Kit.at(x + side * 2.6, deck_y + 0.8, end - 0.5), COLORS.WoodDark) # mooring posts
+	pier_stand = Vector3(x, deck_y + 0.5, end - 3.0)
+	var raft_spot := Vector3(x, WATER_LEVEL - 0.3, end + 3.5)
+	raft_home = Kit.look_at(raft_spot, Vector3(ISLE.x, raft_spot.y, ISLE.z))
+
+
+## A little round island with palm trees, a dock, the parrot's trees and the
+## leftovers of a small boat that washed up there (more things to take apart).
+func _build_isle(parent: Node3D) -> void:
+	var isle := Node3D.new()
+	isle.name = "LittleIsland"
+	parent.add_child(isle)
+	var center := Vector3(ISLE.x, 0, ISLE.z)
+	var top: float = ISLE.height
+	var r0: float = ISLE.radius
+	isle_center = center + Vector3(0, top, 0)
+
+	# Ground: rings of points; flat in the middle, sandy around, sloping into the sea
+	var rings := [[0.0, top], [10.0, top], [20.0, top], [r0 - 9.0, top - 1.6], [r0 - 3.0, WATER_LEVEL + 0.8], [r0 + 4.0, WATER_LEVEL - 1.5], [r0 + 22.0, -17.0]]
+	var sides := 18
+	var points := []
+	for ring_index in rings.size():
+		var ring := []
+		var radius: float = rings[ring_index][0]
+		var height: float = rings[ring_index][1]
+		for k in sides:
+			var a := k * TAU / sides
+			var r := radius
+			var h := height
+			if ring_index >= 3:
+				r += rng.randf_range(-2.0, 2.0)
+				h += rng.randf_range(-0.4, 0.4)
+			ring.append(center + Vector3(cos(a) * r, h, sin(a) * r))
+		points.append(ring)
+	var kit := Kit.new()
+	for ring_index in rings.size() - 1:
+		for k in sides:
+			var a: Vector3 = points[ring_index][k]
+			var b: Vector3 = points[ring_index][(k + 1) % sides]
+			var c: Vector3 = points[ring_index + 1][(k + 1) % sides]
+			var d: Vector3 = points[ring_index + 1][k]
+			for t in [[a, b, c], [a, c, d]]:
+				var middle: Vector3 = (t[0] + t[1] + t[2]) / 3.0
+				var color: Color
+				if middle.y < WATER_LEVEL - 0.4:
+					color = _vary(COLORS.Seabed, 6)
+				elif middle.y < top - 0.5 or ring_index >= 2:
+					color = _vary(COLORS.Sand, 6)
+				else:
+					color = _vary(COLORS.Meadow.lerp(COLORS.MeadowDark, rng.randf_range(0, 0.6)), 6)
+				kit.tri(t[0], t[1], t[2], Vector3.UP, color)
+	var ground := kit.commit(isle, "Ground", false)
+	var body := StaticBody3D.new()
+	body.collision_layer = Kit.WORLD_LAYER
+	body.collision_mask = 0
+	var shape := CollisionShape3D.new()
+	var trimesh := ground.mesh.create_trimesh_shape() as ConcavePolygonShape3D
+	trimesh.backface_collision = true
+	shape.shape = trimesh
+	body.add_child(shape)
+	ground.add_child(body)
+
+	# Invisible walls in a ring, so you can't walk off into the sea
+	for k in 20:
+		var a := k * TAU / 20.0
+		var p := center + Vector3(cos(a), 0, sin(a)) * (r0 - 1.0)
+		var wall := StaticBody3D.new()
+		wall.collision_layer = Kit.WALL_LAYER
+		wall.collision_mask = 0
+		wall.transform = Kit.look_at(p, center) * Kit.at(0, 20, 0)
+		var wall_shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(13, 60, 2)
+		wall_shape.shape = box
+		wall.add_child(wall_shape)
+		isle.add_child(wall)
+
+	# The dock, on the side that faces the big island
+	var toward_home := (Vector3(PIER.x, 0, _coast_z(PIER.x)) - center)
+	toward_home.y = 0
+	toward_home = toward_home.normalized()
+	var dock_inner := center + toward_home * (r0 - 12.0)
+	var dock_outer := center + toward_home * (r0 + 3.0)
+	var dock_y := WATER_LEVEL + 2.2
+	var dock_basis := Kit.look_at(Vector3(dock_inner.x, dock_y, dock_inner.z), Vector3(dock_outer.x, dock_y, dock_outer.z))
+	var length := dock_inner.distance_to(dock_outer)
+	var z := 0.0
+	var plank := 0
+	while z < length:
+		Kit.part(isle, Vector3(6, 0.4, 1.3), dock_basis * Kit.at(0, 0, -z - 0.7), COLORS.WoodLight if plank % 2 == 0 else COLORS.Wood)
+		z += 1.5
+		plank += 1
+	for side in [-1, 1]:
+		for pz in [3.0, length - 0.5]:
+			Kit.part(isle, Vector3(0.8, 6, 0.8), dock_basis * Kit.at(side * 2.6, -2.5, -pz), COLORS.WoodDark)
+		Kit.part(isle, Vector3(0.8, 1.6, 0.8), dock_basis * Kit.at(side * 2.6, 0.8, -length + 0.5), COLORS.WoodDark)
+	isle_stand = dock_basis * Vector3(0, 0.5, -9.0)
+	var raft_spot := dock_basis * Vector3(0, WATER_LEVEL - 0.3 - dock_y, -length - 3.5)
+	raft_away = Kit.look_at(raft_spot, Vector3(PIER.x, raft_spot.y, _coast_z(PIER.x)))
+
+	# Palm trees; the parrot sits at the top of the first three
+	var palm_spots := [Vector3(-13, 0, -2), Vector3(12, 0, 9), Vector3(2, 0, 17), Vector3(-17, 0, 14), Vector3(18, 0, -10)]
+	for i in palm_spots.size():
+		var base: Vector3 = center + palm_spots[i] + Vector3(0, top - 0.3, 0)
+		var perch := _palm(isle, base, 8.0 + (i % 3) * 1.5, rng.randf_range(0, TAU))
+		if i < 3:
+			parrot_perches.append(perch)
+
+	# An old stump by the path: where the parrot lands when it's tired of flying
+	var stump := center + Vector3(-11, top, -13)
+	Kit.part(isle, Vector3(1.4, 2.0, 2.0), Transform3D(Basis(), stump + Vector3(0, 0.7, 0)) * Kit.angles(0, 0, PI / 2.0), COLORS.Trunk, {"shape": "cylinder"})
+	Kit.part(isle, Vector3(0.1, 1.6, 1.6), Transform3D(Basis(), stump + Vector3(0, 1.42, 0)) * Kit.angles(0, 0, PI / 2.0), COLORS.WoodLight, {"shape": "cylinder", "solid": false})
+	parrot_perches.append(stump + Vector3(0, 1.5, 0))
+
+	# Leftovers of a small boat, and what was in it
+	var folder := Node3D.new()
+	folder.name = "IsleLoot"
+	isle.add_child(folder)
+	var entries := []
+	var piece := func(name: String, material: String, amount: int) -> Node3D:
+		var node := Node3D.new()
+		node.name = name
+		folder.add_child(node)
+		var entry := {"id": "Isle_" + name, "name": name, "material": material, "amount": amount, "node": node, "main": null}
+		entries.append(entry)
+		wreck_pieces.append(entry)
+		return node
+	var ground_at := func(x: float, zz: float) -> Transform3D:
+		return Kit.at(center.x + x, top, center.z + zz)
+
+	# The boat, on its side (4 wood)
+	var boat: Node3D = piece.call("Boat", "Wood", 4)
+	var boat_cf: Transform3D = ground_at.call(6, -4) * Kit.angles(0, 0.9, 0.5)
+	entries[-1].main = Kit.part(boat, Vector3(3.6, 0.5, 8), boat_cf * Kit.at(0, 0.8, 0), COLORS.Wood)
+	for side in [-1, 1]:
+		Kit.part(boat, Vector3(0.4, 2, 8), boat_cf * Kit.at(side * 2, 1.8, 0), COLORS.WoodLight)
+	Kit.part(boat, Vector3(3.6, 2, 0.4), boat_cf * Kit.at(0, 1.8, 3.9), COLORS.WoodDark)
+
+	# A pile of sails (3 cloth)
+	var sails: Node3D = piece.call("SailPile", "Cloth", 3)
+	var sails_cf: Transform3D = ground_at.call(-6, 6) * Kit.angles(0, 0.4, 0)
+	entries[-1].main = Kit.part(sails, Vector3(4.5, 1.2, 3.5), sails_cf * Kit.at(0, 0.6, 0), COLORS.Cloth)
+	Kit.part(sails, Vector3(3.5, 1.0, 2.6), sails_cf * Kit.at(0.3, 1.5, 0.2) * Kit.angles(0, 0.5, 0), COLORS.Cloth.darkened(0.06))
+	Kit.part(sails, Vector3(4.6, 0.3, 0.5), sails_cf * Kit.at(0, 1.25, 0), COLORS.Flag)
+
+	# A crate full of rope (3 rope)
+	var ropes: Node3D = piece.call("RopeCrate", "Rope", 3)
+	var ropes_cf: Transform3D = ground_at.call(6, -14) * Kit.angles(0, -0.3, 0)
+	Kit.part(ropes, Vector3(3.4, 2, 3.4), ropes_cf * Kit.at(0, 1, 0), COLORS.WoodLight)
+	entries[-1].main = Kit.part(ropes, Vector3(0.8, 2.8, 2.8), ropes_cf * Kit.at(0, 2.3, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.Rope, {"shape": "cylinder"})
+	Kit.part(ropes, Vector3(0.6, 2.2, 2.2), ropes_cf * Kit.at(0, 2.9, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.RopeDark, {"shape": "cylinder"})
+
+	# A chest of glass bottles (3 glass)
+	var glass: Node3D = piece.call("GlassChest", "Glass", 3)
+	var glass_cf: Transform3D = ground_at.call(12, 2) * Kit.angles(0, -0.6, 0)
+	Kit.part(glass, Vector3(3.2, 1.8, 2.2), glass_cf * Kit.at(0, 0.9, 0), COLORS.Wood)
+	for x in [-1.1, 1.1]:
+		Kit.part(glass, Vector3(0.3, 1.85, 2.3), glass_cf * Kit.at(x, 0.92, 0), COLORS.Gold)
+	for bx in [-0.8, 0.0, 0.8]:
+		var bottle := Kit.part(glass, Vector3(1.4, 0.6, 0.6), glass_cf * Kit.at(bx, 2.3, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.Glass, {"shape": "cylinder", "glow": true})
+		if entries[-1].main == null:
+			entries[-1].main = bottle
+
+	# Two barrels (2 wood)
+	var barrels: Node3D = piece.call("Barrels", "Wood", 2)
+	var barrels_cf: Transform3D = ground_at.call(-12, -10)
+	entries[-1].main = Kit.part(barrels, Vector3(3, 2.4, 2.4), barrels_cf * Kit.at(0, 1.5, 0) * Kit.angles(0, 0, PI / 2.0), COLORS.Wood, {"shape": "cylinder"})
+	Kit.part(barrels, Vector3(2.4, 2.4, 2.4), barrels_cf * Kit.at(2.2, 1.2, 1.5) * Kit.angles(PI / 2.0, 0, 0), COLORS.WoodLight, {"shape": "cylinder"})
+
+	for entry in entries:
+		var node: Node3D = entry.node
+		var middle: Vector3 = entry.main.position
+		node.position = middle
+		for child in node.get_children():
+			(child as Node3D).position -= middle
+
+
+## A leaning palm tree. Returns the spot at the top where a parrot can sit.
+func _palm(parent: Node3D, base: Vector3, height: float, turn: float) -> Vector3:
+	var lean := Vector3(cos(turn), 0, sin(turn)) * 1.6
+	var trunk: Color = COLORS.Trunk.lightened(0.15)
+	var segments := 5
+	var previous := base
+	for i in segments:
+		var t := float(i + 1) / segments
+		var next := base + Vector3(0, height * t, 0) + lean * t * t
+		var up := (next - previous).normalized()
+		var side := up.cross(Vector3.FORWARD).normalized()
+		var xf := Transform3D(Basis(side, up, side.cross(up)), (previous + next) / 2.0)
+		Kit.part(parent, Vector3(1.0 - t * 0.3, previous.distance_to(next) + 0.3, 1.0 - t * 0.3), xf, trunk if i % 2 == 0 else trunk.darkened(0.15), {"solid": i < 2})
+		previous = next
+	var crown := previous
+	var leaves := Kit.new()
+	for k in 7:
+		var a := turn + k * TAU / 7.0
+		var out := Vector3(cos(a), 0, sin(a))
+		var tip := crown + out * 5.0 + Vector3(0, -2.2, 0)
+		var mid := crown + out * 2.6 + Vector3(0, 0.6, 0)
+		var across := out.cross(Vector3.UP) * 0.9
+		var color: Color = COLORS.Pine if k % 2 == 0 else COLORS.MeadowDark
+		leaves.tri(crown, mid + across, mid - across, Vector3.UP, color)
+		leaves.tri(mid + across, tip, mid - across, Vector3.UP, color)
+		leaves.tri(crown, mid - across, mid + across, Vector3.DOWN, color.darkened(0.2))
+		leaves.tri(mid - across, tip, mid + across, Vector3.DOWN, color.darkened(0.2))
+	leaves.commit(parent, "PalmLeaves", true)
+	for k in 3:
+		var a := turn + k * TAU / 3.0 + 0.5
+		Kit.part(parent, Vector3(0.7, 0.7, 0.7), Transform3D(Basis(), crown + Vector3(cos(a) * 0.6, -0.5, sin(a) * 0.6)), Color8(120, 86, 52), {"solid": false, "shape": "ball"})
+	return crown + Vector3(0, 0.6, 0)
 
 
 # Sun, sky and mist --------------------------------------------------------------
