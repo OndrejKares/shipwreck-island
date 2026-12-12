@@ -1,8 +1,10 @@
 extends RigidBody3D
-## A loose item (a plank, a cloth bundle, a coil of rope or a glass pane) that you can pick up.
+## A loose item (a plank, a cloth bundle, a coil of rope or a glass pane, or a
+## piece of furniture from the workbench) that you can pick up.
 
 const Config = preload("res://scripts/config.gd")
 const Kit = preload("res://scripts/mesh_kit.gd")
+const Furniture = preload("res://scripts/furniture_models.gd")
 
 const ITEM_LAYER := 4
 
@@ -14,8 +16,19 @@ var keep_away_from_magnet := false # true when the player put it down on purpose
 func setup(material: String, position_: Vector3) -> void:
 	material_name = material
 	name = material
-	var info: Dictionary = Config.MATERIALS[material]
-	var size: Vector3 = info.size
+	var size: Vector3
+	if is_furniture():
+		# Furniture shrinks a little while it's loose or carried, so it fits in your hands
+		var scale_ := Config.FURNITURE_CARRY_SCALE
+		size = Config.FURNITURE[material].size * scale_
+		var holder := Node3D.new()
+		holder.position = Vector3(0, -size.y / 2.0, 0)
+		holder.scale = Vector3(scale_, scale_, scale_)
+		add_child(holder)
+		Furniture.make(holder, material)
+	else:
+		size = Config.MATERIALS[material].size
+		make_model(self, material)
 
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -23,14 +36,16 @@ func setup(material: String, position_: Vector3) -> void:
 	shape.shape = box
 	add_child(shape)
 
-	make_model(self, material)
-
 	collision_layer = ITEM_LAYER
 	collision_mask = Kit.WORLD_LAYER | ITEM_LAYER | Kit.WALL_LAYER
 	mass = 1.0
 	# A small random turn so a pile of items doesn't look like a stack of clones
 	transform = Transform3D(Basis(Vector3.UP, randf() * TAU), position_)
 	safe_position = position_
+
+
+func is_furniture() -> bool:
+	return Config.FURNITURE.has(material_name)
 
 
 func _physics_process(_delta: float) -> void:

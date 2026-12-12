@@ -1,8 +1,8 @@
 extends Node3D
 ## The main game script. It builds the island, loads the save, and runs the
-## game: taking the wreck apart, carrying things, building houses, the crew,
-## and the workshop's tools (wheelbarrow, hammer, magnet, fishing rod, raft)
-## and the parrot.
+## game: taking the wreck apart, carrying things, building houses, the crew
+## and their day, the workshop's tools (wheelbarrow, hammer, magnet, fishing
+## rod, raft) and furniture for the houses, and the parrot.
 ## (In the Roblox version this was spread over the server "services".)
 
 const Config = preload("res://scripts/config.gd")
@@ -35,6 +35,8 @@ var raft: Raft
 var sounds: Sounds
 var crew: Array[Sailor] = []
 var saved_homes := {} # site id -> sailor name, from the save file
+var places := {} # where the crew go during the day (see sailor.gd)
+var day_time := Config.NEW_DAY_TIME # 0..1: morning, day, evening, night
 
 var _hold_time := 0.0
 var _hold_key := ""
@@ -57,6 +59,10 @@ func _ready() -> void:
 
 	island = IslandBuilder.new()
 	island.build(self)
+	if data.has("time"):
+		day_time = fposmod(float(data.time), 1.0)
+	_make_places()
+	_update_daylight()
 
 	items_root = Node3D.new()
 	items_root.name = "Items"
@@ -82,7 +88,7 @@ func _ready() -> void:
 	for i in Config.CREW_NAMES.size():
 		var sailor := Sailor.new()
 		add_child(sailor)
-		sailor.setup(Config.CREW_NAMES[i], island, island.crew_start + Vector3((i + 1) * 4, 0, 0), island.camp_center)
+		sailor.setup(Config.CREW_NAMES[i], island, island.crew_start + Vector3((i + 1) * 4, 0, 0), island.camp_center, i)
 		crew.append(sailor)
 
 	# Build sites
@@ -107,6 +113,8 @@ func _ready() -> void:
 		sites[id] = site
 		if saved.get("built", false) or site.is_complete():
 			_complete_site(site, true)
+			for furniture_name in saved.get("furniture", []):
+				site.add_furniture(str(furniture_name), true)
 
 	# The workshop: built like a house, then its workbench makes the tools
 	var tools_data: Dictionary = data.get("tools", {})
@@ -122,7 +130,12 @@ func _ready() -> void:
 			workbench.delivered[material] = int(bench_delivered[material])
 	workbench.parrot_caught = bool(data.get("parrot", false))
 	workbench.houses_done = _houses_built()
+	var saved_making := str(tools_data.get("making", ""))
+	if Config.TOOLS.has(saved_making) or Config.FURNITURE.has(saved_making):
+		workbench.making = saved_making
+	workbench.last_kind = str(tools_data.get("last_kind", ""))
 	workbench.tool_given.connect(_on_tool_given)
+	workbench.furniture_made.connect(_on_furniture_made)
 	var saved_workshop: Dictionary = saved_sites.get("Workshop", {})
 	var workshop_site := BuildSite.new()
 	add_child(workshop_site)
@@ -160,6 +173,9 @@ func _ready() -> void:
 	parrot.gift.connect(_on_parrot_gift)
 
 	hud.set_carrying([])
+	# Now that everything is loaded, the workbench can choose what to make
+	workbench.can_choose = true
+	_update_furniture()
 	_update_houses()
 	if data.is_empty():
 		hud.notify("Take the shipwreck apart and build houses for the crew!", 7.0)
@@ -167,6 +183,8 @@ func _ready() -> void:
 		hud.notify("New: every house is different now, and the wreck has rope and glass!", 7.0)
 	elif int(data.get("version", 1)) < 3:
 		hud.notify("New: build the workshop by the camp, and make tools!", 7.0)
+	elif int(data.get("version", 1)) < 4:
+		hud.notify("New: walk into the houses, and make furniture for them at the workshop!", 7.0)
 	else:
 		hud.notify("Welcome back to Shipwreck Island!")
 
@@ -218,6 +236,10 @@ func _process(delta: float) -> void:
 		_autosave_timer = 0.0
 		_save()
 
+	day_time = fposmod(day_time + delta / Config.DAY_SECONDS, 1.0)
+	_update_daylight()
+	_update_indoors()
+
 	if Input.is_action_just_pressed("drop"):
 		_drop()
 	_run_magnet()
@@ -226,7 +248,7 @@ func _process(delta: float) -> void:
 	if not pressed:
 		_need_release = false
 
-	var target := _find_target() if not player.riding else {}
+	var target := _find_target() if not player.riding and not player.climbing else {}
 	if target.is_empty():
 		hud.hide_prompt()
 		_hold_time = 0.0
@@ -265,15 +287,26 @@ func _process(delta: float) -> void:
 				hud.show_prompt("%s needs:  %s" % [site.recipe.display_name, _needs_text(site)], -1.0)
 			if use:
 				_deliver(site)
+		"home":
+			var site: BuildSite = target.site
+			var furniture_name := _first_furniture_for(site)
+			hud.show_prompt("E   Put the %s in %s's house" % [workbench.display_name(furniture_name).to_lower(), _owner_name(site)], -1.0)
+			if use:
+				_deliver_furniture(site)
+		"ladder":
+			hud.show_prompt("E   Climb up" if target.up else "E   Climb down", -1.0)
+			if use:
+				hud.hide_prompt()
+				_climb(target.site, target.up)
 		"bench":
 			var wanted := _first_wanted(workbench)
-			var making := workbench.current_tool()
+			var making := workbench.current_item()
 			if wanted != "":
-				hud.show_prompt("E   Add %s to the %s" % [wanted, Config.TOOLS[making].display_name.to_lower()], -1.0)
+				hud.show_prompt("E   Add %s to the %s" % [wanted, workbench.display_name(making).to_lower()], -1.0)
 			elif workbench.busy:
 				hud.hide_prompt()
 			elif making != "":
-				hud.show_prompt("%s needs:  %s" % [Config.TOOLS[making].display_name, _needs_text(workbench)], -1.0)
+				hud.show_prompt("%s needs:  %s" % [workbench.display_name(making), _needs_text(workbench)], -1.0)
 			elif workbench.next_tool() != "":
 				var houses := int(Config.TOOLS[workbench.next_tool()].houses)
 				hud.show_prompt("Build %d %s for the next tool" % [houses, "house" if houses == 1 else "houses"], -1.0)
@@ -307,6 +340,8 @@ func _find_target() -> Dictionary:
 			var d := center.distance_to(site.prompt_position())
 			if not site.built and d <= Config.BUILD_DISTANCE and _first_wanted(site) != "":
 				candidates.append([d, {"kind": "site", "site": site, "key": site.site_id}])
+			elif site.built and d <= Config.BUILD_DISTANCE and _first_furniture_for(site) != "":
+				candidates.append([d, {"kind": "home", "site": site, "key": "home" + site.site_id}])
 		var bench_d := center.distance_to(workbench.prompt_position())
 		if workbench.built and bench_d <= Config.BUILD_DISTANCE and _first_wanted(workbench) != "":
 			candidates.append([bench_d, {"kind": "bench", "key": "bench"}])
@@ -321,6 +356,15 @@ func _find_target() -> Dictionary:
 		var d := center.distance_to(parrot.global_position)
 		if d <= 9.0:
 			return {"kind": "parrot", "key": "parrot"}
+	# The tower's ladder: at its foot, or just inside the little room at the top
+	for site in sites.values():
+		var ladder: Array = site.ladder() if site.built else []
+		if ladder.is_empty():
+			continue
+		if player.global_position.distance_to(ladder[0]) <= 4.0:
+			return {"kind": "ladder", "site": site, "up": true, "key": "ladder_up"}
+		if player.global_position.distance_to(ladder[1]) <= 3.0:
+			return {"kind": "ladder", "site": site, "up": false, "key": "ladder_down"}
 
 	for child in items_root.get_children():
 		var item := child as Item
@@ -363,6 +407,17 @@ static func _closest(candidates: Array) -> Dictionary:
 	return best[1]
 
 
+## The first thing you carry (from the top) that goes into this house.
+func _first_furniture_for(site: BuildSite) -> String:
+	if not site.is_house() or not site.built:
+		return ""
+	var carried := player.carried_materials()
+	for i in range(carried.size() - 1, -1, -1):
+		if site.wants_furniture(carried[i]):
+			return carried[i]
+	return ""
+
+
 func _has_tool(tool_name: String) -> bool:
 	return workbench.crafted.has(tool_name)
 
@@ -399,7 +454,7 @@ func _dismantle(entry: Dictionary) -> void:
 
 
 func _spawn_item(material: String, position_: Vector3) -> Item:
-	if not Config.MATERIALS.has(material):
+	if not Config.MATERIALS.has(material) and not Config.FURNITURE.has(material):
 		push_warning("Unknown material: %s" % material)
 		return null
 	var item := Item.new()
@@ -439,7 +494,7 @@ func _drop() -> void:
 ## The magnet: loose things nearby fly into your hands (or the wheelbarrow),
 ## one after another, while there's room. Things you put down yourself stay put.
 func _run_magnet() -> void:
-	if _magnet_busy or not _has_tool("Magnet") or player.riding or not player.can_carry_more():
+	if _magnet_busy or not _has_tool("Magnet") or player.riding or player.climbing or not player.can_carry_more():
 		return
 	var best: Item = null
 	var best_d := Config.MAGNET_RANGE
@@ -467,7 +522,7 @@ func _run_magnet() -> void:
 	_magnet_busy = false
 	if not is_instance_valid(best):
 		return
-	if player.can_carry_more() and not player.riding:
+	if player.can_carry_more() and not player.riding and not player.climbing:
 		player.pick_up(best)
 		hud.set_carrying(player.carried_materials())
 	else:
@@ -597,18 +652,20 @@ func _complete_site(site: BuildSite, from_save: bool) -> void:
 	site.complete(from_save)
 	if not site.is_house():
 		# The workshop: no one moves in, its workbench starts making tools
+		var front := site.stand_position()
+		places["workshop"] = {"route": _path_to_camp() + [front], "face": site.global_position, "spread": 3.0}
 		if workbench:
 			workbench.built = true
 			workbench.refresh()
 		if not from_save:
 			sounds.play("jingle")
-			if workbench.current_tool() != "":
-				hud.notify("The workshop is ready! Bring things to the workbench to make tools.", 6.0)
+			if workbench.current_item() != "":
+				hud.notify("The workshop is ready! Bring things to the workbench to make tools and furniture.", 6.0)
 			else:
 				hud.notify("The workshop is ready! Build a house to unlock the first tools.", 6.0)
 		return
 
-	var unlocked_before := workbench.current_tool() if workbench else ""
+	var unlocked_before := workbench.available_tool() if workbench else ""
 	_update_houses()
 
 	# Prefer the sailor who lived here in the save, otherwise the first one without a home
@@ -629,22 +686,25 @@ func _complete_site(site: BuildSite, from_save: bool) -> void:
 	member.home_site_id = site.site_id
 	var stand := site.stand_position()
 	var away := stand + (stand - site.global_position) * Vector3(1, 0, 1)
-	if from_save:
-		member.place_at(stand, away)
-	else:
+	places["home:" + site.site_id] = {"route": [_plaza(), stand], "face": site.global_position, "spread": 3.5}
+	member.move_in(site, places, _get_day_time, not from_save)
+	if not from_save:
 		# If the player is standing where the house just appeared, step them out front
 		var local := site.global_transform.affine_inverse() * player.global_position
 		if absf(local.x) < site.size.x / 2.0 + 1.5 and absf(local.z) < site.size.z / 2.0 + 1.5:
 			player.global_position = stand + (away - stand).normalized() * 5.0 + Vector3(0, 1, 0)
-		member.walk_to(stand, away)
 		sounds.play("jingle")
 		hud.notify("Hooray! %s is moving into the new house!" % member.sailor_name, 5.0)
-		if workbench and workbench.current_tool() != "" and workbench.current_tool() != unlocked_before:
+		_update_furniture()
+		if workbench and workbench.available_tool() != "" and workbench.available_tool() != unlocked_before:
 			get_tree().create_timer(5.5).timeout.connect(func() -> void:
 				if workbench.built:
 					hud.notify("New tools to make at the workshop!", 5.0)
 				else:
 					hud.notify("New tools! Build the workshop by the camp to make them.", 6.0))
+		elif workbench and workbench.built:
+			get_tree().create_timer(5.5).timeout.connect(func() -> void:
+				hud.notify("Make furniture for %s's house at the workshop!" % member.sailor_name, 5.0))
 
 
 func _houses_built() -> int:
@@ -716,6 +776,167 @@ func _on_parrot_gift(material: String, where: Vector3) -> void:
 		sounds.play("pop", 1.2)
 
 
+# Furniture --------------------------------------------------------------------------
+
+## Tells the workbench which furniture the houses still need, leaving out
+## what's already made (lying around or carried).
+func _update_furniture() -> void:
+	var wanted := []
+	for site in sites.values():
+		if site.is_house():
+			wanted.append_array(site.missing_furniture())
+	for child in items_root.get_children():
+		var item := child as Item
+		if item and not item.is_queued_for_deletion() and item.is_furniture():
+			wanted.erase(item.material_name)
+	for item in player.carried if player else []:
+		if item.is_furniture():
+			wanted.erase(item.material_name)
+	workbench.furniture_wanted = wanted
+	workbench.refresh()
+
+
+func _on_furniture_made(furniture_name: String) -> void:
+	var forward := -player.model.global_transform.basis.z
+	var item := _spawn_item(furniture_name, player.global_position + forward * 3.5 + Vector3(0, 3, 0))
+	if item and player.can_carry_more() and not player.riding and not player.climbing:
+		player.pick_up(item)
+	hud.set_carrying(player.carried_materials())
+	sounds.play("pop", 1.3)
+	_update_furniture()
+	# Whose house is it for?
+	for site in sites.values():
+		if site.is_house() and site.wants_furniture(furniture_name):
+			hud.notify("A %s! Carry it into %s's house." % [workbench.display_name(furniture_name).to_lower(), _owner_name(site)], 6.0)
+			break
+	_save()
+
+
+## Puts everything you carry that this house wants into it.
+func _deliver_furniture(site: BuildSite) -> void:
+	var placed := []
+	while true:
+		var furniture_name := _first_furniture_for(site)
+		if furniture_name == "":
+			break
+		player.take_carried(furniture_name)
+		site.add_furniture(furniture_name)
+		placed.append(furniture_name)
+	if placed.is_empty():
+		return
+	hud.set_carrying(player.carried_materials())
+	sounds.play("thunk")
+	sounds.play("pop", 1.2)
+	var owner := _owner_name(site)
+	if site.is_furnished():
+		sounds.play("jingle")
+		hud.notify("%s's house is all ready! Thank you!" % owner, 6.0)
+		for sailor in crew:
+			if sailor.home == site:
+				sailor.wave_hello()
+	else:
+		hud.notify("The %s is in %s's house!" % [workbench.display_name(placed[-1]).to_lower(), owner], 4.0)
+	_update_furniture()
+	_save()
+
+
+## The sailor who lives in a house (or the house's name if no one does).
+func _owner_name(site: BuildSite) -> String:
+	for sailor in crew:
+		if sailor.home_site_id == site.site_id:
+			return sailor.sailor_name
+	return site.recipe.display_name
+
+
+# Inside the houses ------------------------------------------------------------------
+
+## Is the player inside a house? Its roof hides so the camera can see in.
+func _update_indoors() -> void:
+	var feet := player.global_position + Vector3(0, 1.0, 0)
+	var indoors := false
+	for site in sites.values():
+		var inside: bool = site.is_house() and site.contains(feet)
+		site.set_open(inside)
+		indoors = indoors or inside
+	player.indoors = indoors
+
+
+## Climbs the tower's ladder, up into the little room or down to the ground.
+func _climb(site: BuildSite, up: bool) -> void:
+	var path: Array = site.ladder_path(up)
+	player.climbing = true
+	player.velocity = Vector3.ZERO
+	player.model.rotation.y = site.global_rotation.y + (PI if up else 0.0)
+	sounds.play("pop", 0.8)
+	var tween := create_tween()
+	for i in path.size():
+		var to: Vector3 = path[i]
+		var from: Vector3 = player.global_position if i == 0 else path[i - 1]
+		var vertical := absf(to.y - from.y) > 1.0
+		tween.tween_callback(func() -> void:
+			player.model.pose = "climb" if vertical else "")
+		tween.tween_property(player, "global_position", to, maxf(from.distance_to(to) / (6.0 if vertical else 10.0), 0.15))
+	await tween.finished
+	player.model.pose = ""
+	player.climbing = false
+
+
+# The day ------------------------------------------------------------------------------
+
+func _get_day_time() -> float:
+	return day_time
+
+
+## The light through the day: bright by day, golden in the evening, a soft
+## blue night (never too dark), and pink in the morning.
+func _update_daylight() -> void:
+	var t := day_time
+	var bright := 1.0 # 1 by day, 0 at night
+	if t < 0.06:
+		bright = lerpf(0.45, 1.0, t / 0.06)
+	elif t < 0.6:
+		bright = 1.0
+	elif t < 0.82:
+		bright = lerpf(1.0, 0.0, (t - 0.6) / 0.22)
+	elif t < 0.96:
+		bright = 0.0
+	else:
+		bright = lerpf(0.0, 0.45, (t - 0.96) / 0.04)
+	# Golden light around sunset and sunrise
+	var golden := clampf(1.0 - absf(t - 0.72) / 0.09, 0.0, 1.0) + clampf(1.0 - t / 0.07, 0.0, 1.0) * 0.6
+
+	var sun_day := Color8(255, 238, 214)
+	var sun_gold := Color8(255, 176, 120)
+	var sun_night := Color8(150, 170, 235)
+	var sun_color := sun_night.lerp(sun_day, bright).lerp(sun_gold, golden * 0.8)
+	island.sun.light_color = sun_color
+	island.sun.light_energy = lerpf(0.3, 1.15, bright)
+	island.environment.ambient_light_energy = lerpf(0.5, 0.9, bright)
+	island.sky_material.sky_top_color = Color8(66, 88, 148).lerp(Color8(150, 206, 214), bright)
+	island.sky_material.sky_horizon_color = Color8(104, 116, 168).lerp(Color8(236, 226, 206), bright).lerp(Color8(246, 178, 136), golden * 0.7)
+	island.environment.fog_light_color = Color8(96, 110, 150).lerp(Color8(208, 226, 200), bright).lerp(Color8(236, 190, 160), golden * 0.5)
+
+
+## Where the crew go during the day: the village square, the campfire and the
+## beach (the workshop and the houses are added once they stand). Each place
+## has the way there from the village square, along the island's paths.
+func _make_places() -> void:
+	var plaza := _plaza()
+	places["plaza"] = {"route": [plaza], "face": plaza, "spread": 6.0}
+	places["camp"] = {"route": _path_to_camp() + [island.camp_center], "face": island.camp_center, "spread": 4.5}
+	var beach := Vector3(-6, 0, 186)
+	places["beach"] = {"route": _path_to_camp() + [Vector3(8, 0, 176), beach], "face": beach + Vector3(0, 0, 30), "spread": 3.0}
+
+
+func _plaza() -> Vector3:
+	return Vector3(IslandBuilder.PLAZA.x, 0, IslandBuilder.PLAZA.z)
+
+
+## From the village square along the path toward the beach and the camp.
+func _path_to_camp() -> Array:
+	return [_plaza(), Vector3(5, 0, 88), Vector3(-22, 0, 135)]
+
+
 # Saving -------------------------------------------------------------------------------
 
 func _save() -> void:
@@ -735,10 +956,16 @@ func _save() -> void:
 	var put_down := player.global_position if not player.riding else island.pier_stand
 	for i in player.carried.size():
 		add_item.call(player.carried[i].material_name, put_down + Vector3(i * 1.5, 2, 0), false)
+	# Furniture just popping out of its chest goes in front of the workshop
+	var popping := workbench.furniture_popping()
+	if popping != "":
+		add_item.call(popping, sites["Workshop"].stand_position() + Vector3(0, 2, 0), false)
 
 	var site_data := {}
 	for site in sites.values():
 		site_data[site.site_id] = {"delivered": site.delivered, "built": site.built}
+		if site.is_house() and not site.furniture.is_empty():
+			site_data[site.site_id]["furniture"] = site.furniture
 	var homes := {}
 	for sailor in crew:
 		if sailor.home_site_id != "":
@@ -749,8 +976,14 @@ func _save() -> void:
 		"sites": site_data,
 		"crew": homes,
 		"items": items,
-		"tools": {"crafted": workbench.crafted_for_save(), "delivered": workbench.delivered},
+		"tools": {
+			"crafted": workbench.crafted_for_save(),
+			"delivered": workbench.delivered if popping == "" else {},
+			"making": workbench.making if not workbench.busy else "",
+			"last_kind": workbench.last_kind if popping == "" else "furniture",
+		},
 		"parrot": parrot.caught,
+		"time": snappedf(day_time, 0.001),
 	})
 
 

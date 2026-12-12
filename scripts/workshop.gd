@@ -3,16 +3,18 @@ extends Node3D
 ##
 ## The workshop itself is built like a house (a BuildSite with the "Workshop"
 ## recipe). Once it stands, the workbench makes tools, one at a time, in the
-## order of TOOL_ORDER in config.gd: the next tool waits on the bench as a
-## glowing golden ghost, with floating pictures of what to bring. When everything
-## is there, a treasure chest pops up, the tool jumps out with confetti and
-## flies to you.
+## order of TOOL_ORDER in config.gd, and furniture for the houses that stand
+## (HOUSE_FURNITURE). When it can make both, it takes turns: a tool, then a
+## piece of furniture. The next thing waits on the bench as a glowing golden
+## ghost, with floating pictures of what to bring. When everything is there, a
+## treasure chest pops up, the thing jumps out with confetti and flies to you.
 ##
 ## The picture board next to it shows every tool: a dark shadow while it's
 ## locked (the little houses next to the row show how many houses unlock it),
 ## see-through when you can make it, and in color with a gold star once it's yours.
 
 signal tool_given(tool_name: String)
+signal furniture_made(furniture_name: String)
 
 const Config = preload("res://scripts/config.gd")
 const Kit = preload("res://scripts/mesh_kit.gd")
@@ -24,10 +26,14 @@ const BOARD_ROWS := [["Wheelbarrow", "Hammer"], ["Magnet", "FishingRod"], ["Raft
 
 var built := false
 var crafted: Array = [] # tool names
-var delivered := {} # material -> how many went into the tool being made
+var delivered := {} # material -> how many went into the thing being made
 var houses_done := 0
 var parrot_caught := false
 var busy := false # a chest is opening
+var making := "" # the tool or furniture on the bench now ("" = nothing)
+var last_kind := "" # "tool" or "furniture": what was made last (they take turns)
+var furniture_wanted: Array = [] # furniture the houses still need (set by main.gd)
+var can_choose := false # main.gd sets this once the save is loaded
 
 var size := Vector3(14, 1, 12)
 var _bench_tool: Node3D
@@ -69,14 +75,60 @@ func is_unlocked(tool_name: String) -> bool:
 	return houses_done >= int(Config.TOOLS[tool_name].houses)
 
 
-## The tool being made now ("" if none can be made right now).
-func current_tool() -> String:
+## The first tool you can make now ("" if none is unlocked).
+func available_tool() -> String:
 	if not built:
 		return ""
 	for tool_name in Config.TOOL_ORDER:
 		if not crafted.has(tool_name):
 			return tool_name if is_unlocked(tool_name) else ""
 	return ""
+
+
+## The tool or furniture being made now ("" if nothing can be made right now).
+func current_item() -> String:
+	return making if built else ""
+
+
+## The tool being made now ("" if it's furniture or nothing).
+func current_tool() -> String:
+	var item := current_item()
+	return item if Config.TOOLS.has(item) else ""
+
+
+func is_furniture(item: String) -> bool:
+	return Config.FURNITURE.has(item)
+
+
+func display_name(item: String) -> String:
+	if Config.TOOLS.has(item):
+		return Config.TOOLS[item].display_name
+	if Config.FURNITURE.has(item):
+		return Config.FURNITURE[item].display_name
+	return item
+
+
+func _still_makeable(item: String) -> bool:
+	if Config.TOOLS.has(item):
+		return not crafted.has(item) and is_unlocked(item)
+	return furniture_wanted.has(item)
+
+
+## Picks what to make next when the bench is free: a tool and a piece of
+## furniture take turns.
+func _choose() -> void:
+	if busy or not can_choose or not built:
+		return
+	if making != "" and _still_makeable(making):
+		return
+	if making != "":
+		delivered = {} # (can't happen in a normal game)
+	var tool_name := available_tool()
+	var furniture_name: String = furniture_wanted[0] if not furniture_wanted.is_empty() else ""
+	if tool_name != "" and furniture_name != "":
+		making = furniture_name if last_kind == "tool" else tool_name
+	else:
+		making = tool_name if tool_name != "" else furniture_name
 
 
 ## The next tool not made yet, locked or not ("" when all are made).
@@ -88,8 +140,12 @@ func next_tool() -> String:
 
 
 func needs() -> Dictionary:
-	var tool_name := current_tool()
-	return Config.TOOLS[tool_name].needs if tool_name != "" else {}
+	var item := current_item()
+	if Config.TOOLS.has(item):
+		return Config.TOOLS[item].needs
+	if Config.FURNITURE.has(item):
+		return Config.FURNITURE[item].needs
+	return {}
 
 
 func still_needs(material: String) -> int:
@@ -111,8 +167,7 @@ func uses_material(material: String) -> bool:
 
 
 func is_done() -> bool:
-	var tool_name := current_tool()
-	if tool_name == "":
+	if current_item() == "":
 		return false
 	for material in needs():
 		if still_needs(material) > 0:
@@ -141,12 +196,19 @@ func crafted_for_save() -> Array:
 	return list
 
 
+## Furniture that is just popping out of its chest ("" if none), so a save
+## in the middle of it doesn't lose it.
+func furniture_popping() -> String:
+	return making if busy and is_furniture(making) else ""
+
+
 func prompt_position() -> Vector3:
 	return global_transform * Vector3(0, BENCH_TOP, 0)
 
 
 ## The house count, the tools made and the parrot changed: update the looks.
 func refresh() -> void:
+	_choose()
 	_update_board()
 	_update_bench()
 
@@ -158,7 +220,7 @@ func _bench_scale() -> float:
 
 
 func _update_bench() -> void:
-	var tool_name := current_tool() if not busy else ""
+	var tool_name := current_item() if not busy else ""
 	if tool_name != _bench_tool_name:
 		if _bench_tool:
 			_bench_tool.queue_free()
@@ -176,14 +238,14 @@ func _update_bench() -> void:
 	if not built or busy:
 		return
 	if tool_name != "":
-		_label.text = Config.TOOLS[tool_name].display_name
+		_label.text = display_name(tool_name)
 		_label.visible = true
 		var wanted := wanted_now()
 		var x := -4.2 * (wanted.size() - 1) / 2.0
 		for material in wanted:
 			_add_icon(x, func(holder: Node3D) -> void: Item.make_model(holder, material), still_needs(material))
 			x += 4.2
-	elif next_tool() != "":
+	elif next_tool() != "" and available_tool() == "":
 		# Locked: show how many houses unlock the next tool
 		var houses := int(Config.TOOLS[next_tool()].houses)
 		_add_icon(0, func(holder: Node3D) -> void:
@@ -231,7 +293,7 @@ func _process(delta: float) -> void:
 ## jumps out with confetti, then flies to `fly_to` (the player, or the pier for
 ## the raft). tool_given is emitted when it gets there.
 func finish(fly_to: Node3D, sounds) -> void:
-	var tool_name := current_tool()
+	var tool_name := current_item()
 	busy = true
 	delivered = {}
 	refresh()
@@ -272,8 +334,15 @@ func finish(fly_to: Node3D, sounds) -> void:
 	model.queue_free()
 	chest.queue_free()
 
-	crafted.append(tool_name)
 	busy = false
+	making = ""
+	if is_furniture(tool_name):
+		last_kind = "furniture"
+		furniture_made.emit(tool_name) # main.gd puts it in your hands, then updates furniture_wanted
+		refresh()
+		return
+	last_kind = "tool"
+	crafted.append(tool_name)
 	refresh()
 	tool_given.emit(tool_name)
 

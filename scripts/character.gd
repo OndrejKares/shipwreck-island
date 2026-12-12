@@ -10,6 +10,11 @@ var _legs: Array[Node3D] = []
 var _arms: Array[Node3D] = []
 var _phase := 0.0
 var _wave_time := 0.0
+var _pose_time := 0.0
+
+## What the arms and legs do when not walking: "" (stand), "sit", "lie",
+## "warm" (hands to the fire), "stretch", "hammer", "look" (telescope), "climb".
+var pose := ""
 
 
 ## shirt/pants/hat: colors. stripe: a white stripe on the shirt like a sailor.
@@ -52,6 +57,9 @@ func animate(delta: float, speed_fraction: float) -> void:
 	var swing := sin(_phase) * 0.6 * clampf(speed_fraction * 2.0, 0, 1)
 	_legs[0].rotation.x = swing
 	_legs[1].rotation.x = -swing
+	_pose_time += delta
+	if pose != "" and _apply_pose():
+		return
 	if _wave_time > 0.0:
 		_wave_time -= delta
 		_arms[0].rotation.x = -swing
@@ -59,6 +67,47 @@ func animate(delta: float, speed_fraction: float) -> void:
 	else:
 		_arms[0].rotation.x = -swing
 		_arms[1].rotation = Vector3(swing, 0, 0)
+
+
+## Puts arms and legs in the current pose. Returns false when the arms are
+## free (so a wave still shows).
+func _apply_pose() -> bool:
+	var t := _pose_time
+	match pose:
+		"sit":
+			for leg in _legs:
+				leg.rotation.x = PI / 2.0
+			if _wave_time > 0.0:
+				return false
+			_arms[0].rotation = Vector3(0.5, 0, 0)
+			_arms[1].rotation = Vector3(0.5, 0, 0)
+		"lie":
+			for leg in _legs:
+				leg.rotation.x = 0.0
+			_arms[0].rotation = Vector3(0, 0, -0.15)
+			_arms[1].rotation = Vector3(0, 0, 0.15)
+		"warm":
+			_arms[0].rotation = Vector3(1.2 + sin(t * 2.0) * 0.1, 0, 0)
+			_arms[1].rotation = Vector3(1.2 - sin(t * 2.0) * 0.1, 0, 0)
+		"stretch":
+			var up := 2.7 + sin(t * 3.0) * 0.2
+			_arms[0].rotation = Vector3(0, 0, -up)
+			_arms[1].rotation = Vector3(0, 0, up)
+		"hammer":
+			_arms[0].rotation = Vector3(0.9, 0, 0)
+			_arms[1].rotation = Vector3(1.2 + 1.3 * absf(sin(t * TAU * 1.2)), 0, 0)
+		"look":
+			_arms[0].rotation = Vector3(1.6, 0, 0.3)
+			_arms[1].rotation = Vector3(1.9, 0, -0.2)
+		"climb":
+			var c := sin(t * 8.0) * 0.4
+			_arms[0].rotation = Vector3(PI - 0.4 + c, 0, 0)
+			_arms[1].rotation = Vector3(PI - 0.4 - c, 0, 0)
+			_legs[0].rotation.x = c
+			_legs[1].rotation.x = -c
+		_:
+			return false
+	return true
 
 
 ## Waves the right arm for a few seconds.

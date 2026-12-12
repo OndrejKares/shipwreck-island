@@ -104,6 +104,9 @@ var isle_stand: Vector3 # where you stand on the little island's dock when you a
 var parrot_perches: Array = [] # Vector3 spots on the little island's palm trees
 var isle_center: Vector3
 var wreck_pieces: Array = [] # {id, name, material, amount, node, main}
+var sun: DirectionalLight3D # main.gd changes the light through the day
+var environment: Environment
+var sky_material: ProceduralSkyMaterial
 
 
 func _init() -> void:
@@ -1069,7 +1072,7 @@ func _palm(parent: Node3D, base: Vector3, height: float, turn: float) -> Vector3
 # Sun, sky and mist --------------------------------------------------------------
 
 func _build_sky_and_light(root: Node3D) -> void:
-	var sky_material := ProceduralSkyMaterial.new()
+	sky_material = ProceduralSkyMaterial.new()
 	sky_material.sky_top_color = Color8(150, 206, 214)
 	sky_material.sky_horizon_color = Color8(236, 226, 206)
 	sky_material.ground_horizon_color = Color8(214, 226, 206)
@@ -1097,12 +1100,13 @@ func _build_sky_and_light(root: Node3D) -> void:
 	env.adjustment_saturation = 0.95
 	env.adjustment_contrast = 1.04
 
+	environment = env
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	root.add_child(world_env)
 
 	# A soft afternoon sun
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.light_color = Color8(255, 238, 214)
 	sun.light_energy = 1.15
